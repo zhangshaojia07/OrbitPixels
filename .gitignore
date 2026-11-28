@@ -8,3 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Tests / OS / generated media
+.pytest_cache/
+.DS_Store
+*.gif
