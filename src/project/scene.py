@@ -1,24 +1,10 @@
-"""Shared scene constants and colour helpers.
-
-Units: the sun has radius 1 and sits at the centre of a 2x2 square cell.
-Every planet's orbit lies in the plane containing the line of sight, so on
-screen every body is centred on the horizontal line y = 0.
-"""
+"""Shared scene constants and colour helpers for Real-Star Exoplanet Orbit Pixels."""
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 
 import numpy as np
-
-# Transmission colours of the glass planets: !R, !G, !B (rows = planet, cols = channel).
-TRANSMISSION = np.array(
-    [
-        [0.0, 1.0, 1.0],  # !R absorbs red   -> cyan glass
-        [1.0, 0.0, 1.0],  # !G absorbs green -> magenta glass
-        [1.0, 1.0, 0.0],  # !B absorbs blue  -> yellow glass
-    ]
-)
 
 
 def srgb_to_linear(c):
@@ -33,33 +19,17 @@ def linear_to_srgb(c):
 
 @dataclass
 class Params:
-    v0: float  # base angular velocity (rad/s), always supplied by the user
-    rp: float = 1.1  # planet radius (sun radius = 1); must be > 1 to allow black
-    margin: float = 0.3  # extra 3D clearance between planet surfaces / sun
-    albedo: float = 0.12  # glass glow strength
-    bg_srgb: tuple[int, int, int] = (10, 16, 48)  # dark-blue universe
-    ramp: float = 1.5  # smoothstep ramp width w (s)
-    t1: float = 15.0
-    t2: float = 30.0
-    mode: str = "square"  # "square" (cell average) or "disc" (sun disc only)
-    extra: dict = field(default_factory=dict)
+    timelapse: float = 80.0  # shared real-time speed-up multiplier K (default: 80x real time)
+    eclipse_ratio: float = 1.05  # apparent planet/star angular radius at theta=0
+    bg_srgb: tuple[int, int, int] = (10, 16, 48)  # dark-blue universe (planet is #000000, darker!)
+    t1: float = 5.0  # Image 1 assembly time (s)
+    t2: float = 20.0  # Image 2 assembly time (s)
 
     @property
     def bg(self) -> np.ndarray:
         return srgb_to_linear(np.array(self.bg_srgb) / 255.0)
 
-    @property
-    def reach(self) -> float:
-        """|x| beyond which a planet no longer touches the cell / sun."""
-        return 1.0 + self.rp
-
     def to_json(self) -> dict:
         d = asdict(self)
         d["bg_linear"] = self.bg.tolist()
         return d
-
-
-def phase(theta):
-    """Glow phase: 0 when directly in front of the sun (dark side faces us),
-    1 when directly behind it (lit side faces us)."""
-    return ((1.0 - np.cos(theta)) * 0.5) ** 3

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orbit Pixels — Planetary Transit Image Assembler</title>
+  <title>Orbit Pixels — Real Stars &amp; Exoplanets</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -14,25 +14,28 @@
         <div id="three-container" class="hidden"></div>
 
         <div id="viewport-overlay">
-          <div id="mode-pill" class="pill">Image View · click any pixel to zoom into 3D</div>
+          <div id="mode-pill" class="pill">Image View · click any star pixel to zoom into 3D</div>
           <div id="time-badge" class="pill mono">t = 0.00 s</div>
         </div>
 
         <div id="hud-3d" class="hidden">
           <div class="hud-3d-header">
-            <span id="hud-3d-title" class="mono">Pixel (0, 0)</span>
-            <button id="btn-exit-3d" class="btn-small">← Back to Image</button>
+            <span id="hud-3d-title" class="mono">Star System</span>
+            <div style="display:flex;gap:4px">
+              <button id="btn-tilt-3d" class="btn-small" title="Tilt camera to orbital 3D view">Tilt 3D</button>
+              <button id="btn-exit-3d" class="btn-small">← Image</button>
+            </div>
           </div>
           <div class="hud-3d-body">
             <canvas id="inset-canvas" width="96" height="96"></canvas>
             <div id="hud-3d-metrics" class="mono"></div>
           </div>
-          <div class="hud-3d-hint">Drag to rotate · Scroll to zoom · Click or Esc to exit</div>
+          <div class="hud-3d-hint">Drag to orbit · Scroll to zoom · Click or Esc to return</div>
         </div>
 
         <div id="loading-overlay" class="hidden">
           <div class="spinner"></div>
-          <div id="loading-text">Solving planetary orbits…</div>
+          <div id="loading-text">Matching real NASA exoplanets…</div>
         </div>
       </div>
 
@@ -41,14 +44,14 @@
         <div id="scrub-wrap">
           <div id="scrub-track">
             <div id="scrub-fill"></div>
-            <button class="scrub-marker" data-time="0" style="left: 0%" title="t = 0 s (All aligned)">
+            <button class="scrub-marker" data-time="0" style="left: 0%" title="t = 0 s">
               <span>0s</span>
             </button>
-            <button class="scrub-marker marker-img" data-time="15" style="left: 37.5%" title="t = 15 s (Image 1)">
-              <span>15s · Img 1</span>
+            <button class="scrub-marker marker-img" data-time="5" style="left: 16.67%" title="t = 5 s (Image 1)">
+              <span>5s · Img 1</span>
             </button>
-            <button class="scrub-marker marker-img" data-time="30" style="left: 75%" title="t = 30 s (Image 2)">
-              <span>30s · Img 2</span>
+            <button class="scrub-marker marker-img" data-time="20" style="left: 66.67%" title="t = 20 s (Image 2)">
+              <span>20s · Img 2</span>
             </button>
             <div id="scrub-thumb"></div>
           </div>
@@ -60,8 +63,8 @@
             <button id="btn-step-back" class="btn-icon" title="Step back 1 frame (,)">⏮</button>
             <button id="btn-step-fwd" class="btn-icon" title="Step forward 1 frame (.)">⏭</button>
             <button id="btn-ff" class="btn-icon" title="Fast-forward cycle (2× / 4× / 8×)">⏩</button>
-            <button id="btn-loop" class="btn-icon active" title="Loop 0–40 s">🔁</button>
-            <span id="player-time" class="mono">0.00 / 40.00 s</span>
+            <button id="btn-loop" class="btn-icon active" title="Loop 0–30 s">🔁</button>
+            <span id="player-time" class="mono">0.00 / 30 s</span>
           </div>
 
           <div class="ctrl-group speed-group">
@@ -89,34 +92,31 @@
 
       <div class="panel-content">
         <section class="card">
-          <h2>Images (same size)</h2>
+          <h2>Images (Lanczos → N×N)</h2>
           <div class="upload-grid">
             <label class="upload-box" id="box-img1">
               <input id="file-img1" type="file" accept="image/*" />
               <img id="prev-img1" alt="" class="hidden" />
-              <span class="upload-label">Image 1 (t = 15 s)</span>
+              <span class="upload-label">Image 1 (t = 5 s)</span>
               <span id="meta-img1" class="upload-meta muted">Choose file…</span>
             </label>
             <label class="upload-box" id="box-img2">
               <input id="file-img2" type="file" accept="image/*" />
               <img id="prev-img2" alt="" class="hidden" />
-              <span class="upload-label">Image 2 (t = 30 s)</span>
+              <span class="upload-label">Image 2 (t = 20 s)</span>
               <span id="meta-img2" class="upload-meta muted">Choose file…</span>
             </label>
           </div>
           <div id="upload-error" class="error-text hidden"></div>
 
           <div class="form-row">
-            <label for="res-slider">Resolution: <strong id="res-val" class="mono">128</strong></label>
-            <input id="res-slider" type="range" min="32" max="256" step="16" value="128" />
+            <label for="res-slider">Resolution: <strong id="res-val" class="mono">128</strong> px</label>
+            <input id="res-slider" type="range" min="64" max="128" step="16" value="128" />
           </div>
 
-          <div class="form-row inline">
-            <label for="mode-select">Target</label>
-            <select id="mode-select">
-              <option value="square" selected>Square cell average</option>
-              <option value="disc">Sun disc only</option>
-            </select>
+          <div class="form-row">
+            <label for="timelapse-slider">Time-lapse: <strong id="timelapse-val" class="mono">80×</strong> real time</label>
+            <input id="timelapse-slider" type="range" min="1.3" max="3.2" step="0.05" value="1.90" />
           </div>
 
           <div class="btn-row">
@@ -126,15 +126,15 @@
         </section>
 
         <section class="card">
-          <h2>Optimisation &amp; Physics</h2>
+          <h2>NASA Catalog &amp; Assembly</h2>
           <div id="stats-grid" class="stats-grid mono">
             <div class="muted">Solve a pair of images to see stats.</div>
           </div>
         </section>
 
         <section class="card">
-          <h2>Pixel Inspector <span id="insp-coord" class="mono muted">—</span></h2>
-          <canvas id="delta-chart" width="290" height="120"></canvas>
+          <h2>Star &amp; Light Curve <span id="insp-coord" class="mono muted">—</span></h2>
+          <canvas id="delta-chart" width="290" height="115"></canvas>
           <div id="insp-swatches" class="swatches">
             <div class="swatch-item">
               <div id="sw-t1" class="swatch"></div>
@@ -142,7 +142,7 @@
             </div>
             <div class="swatch-item">
               <div id="sw-now" class="swatch"></div>
-              <span>Now</span>
+              <span>Star</span>
             </div>
             <div class="swatch-item">
               <div id="sw-t2" class="swatch"></div>

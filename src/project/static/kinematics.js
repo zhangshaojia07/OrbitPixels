@@ -1,60 +1,46 @@
 /**
- * Exact JS mirror of project/profile.py and project/lanes.py.
- * Shared by the 2D inspector, the WebGL shader uniforms, and the 3D view.
+ * Exact JS mirror of real-star constant-speed orbital kinematics & perspective
+ * solar-eclipse transmission (matches project/optics.py and project/solver.py).
  */
 
-export function S(u) {
-  const c = Math.max(0, Math.min(1, u));
-  return c * c * c * (10 - 15 * c + 6 * c * c);
-}
-
-export function P(u) {
-  const c = Math.max(0, Math.min(1, u));
-  const p = c * c * c * c * (2.5 - 3.0 * c + c * c);
-  return p + Math.max(u - 1.0, 0.0);
-}
-
-export function profileBasis(t, ramp, t1 = 15.0) {
-  const ta = t1 - ramp / 2;
-  const beta = S((t - ta) / ramp);
-  const s1 = (1.0 - beta) * S(t / ramp);
-  return { s1, beta };
-}
-
-export function profileIntegrals(t, ramp, t1 = 15.0) {
-  const ta = t1 - ramp / 2;
-  const Ata = ramp * P(ta / ramp);
-  const u = (t - ta) / ramp;
-  const A = t <= ta ? ramp * P(t / ramp) : Ata + (t - ta) - ramp * P(u);
-  const B = ramp * P(u);
-  return { A, B };
-}
-
-export function profileUniforms(t, ramp, t1 = 15.0) {
-  const { s1, beta } = profileBasis(t, ramp, t1);
-  const { A, B } = profileIntegrals(t, ramp, t1);
-  return { s1, beta, A, B };
-}
-
-export function planetState(t, c1, c2, R0, v0, ramp, t1 = 15.0) {
-  const { s1, beta, A, B } = profileUniforms(t, ramp, t1);
-  const delta = [0, 0, 0];
-  const omega = [0, 0, 0];
-  const theta = [0, 0, 0];
-  const R = [0, 0, 0];
-  const x = [0, 0, 0];
-  const Z = [0, 0, 0];
-  for (let k = 0; k < 3; k++) {
-    const d = c1[k] * s1 + c2[k] * beta;
-    const om = v0 + d;
-    const th = v0 * t + c1[k] * A + c2[k] * B;
-    const r = R0[k] * Math.pow(v0 / om, 2 / 3);
-    delta[k] = d;
-    omega[k] = om;
-    theta[k] = th;
-    R[k] = r;
-    x[k] = r * Math.sin(th);
-    Z[k] = r * Math.cos(th);
+export function lensArea(d, r1, r2) {
+  d = Math.abs(d);
+  if (d <= Math.abs(r1 - r2)) {
+    const r = Math.min(r1, r2);
+    return Math.PI * r * r;
   }
-  return { delta, omega, theta, R, x, Z };
+  if (d >= r1 + r2) return 0;
+  const c1 = Math.max(-1, Math.min(1, (d * d + r1 * r1 - r2 * r2) / (2 * d * r1)));
+  const c2 = Math.max(-1, Math.min(1, (d * d + r2 * r2 - r1 * r1) / (2 * d * r2)));
+  const k = Math.max(0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2));
+  return r1 * r1 * Math.acos(c1) + r2 * r2 * Math.acos(c2) - 0.5 * Math.sqrt(k);
+}
+
+export function eclipseCamera(aRs, rpRs, eclipseRatio = 1.05) {
+  const denom = Math.max(eclipseRatio - rpRs, 0.13);
+  const d = rpRs < 0.92
+    ? (aRs * rpRs) / denom
+    : Math.max((aRs * rpRs) / denom, 1.8 * rpRs);
+  const zCam = aRs + d;
+  const tanHalf = 1.0 / zCam;
+  return { zCam, tanHalf };
+}
+
+export function planetState(t, phi, omega, aRs, rpRs, eclipseRatio = 1.05) {
+  const theta = phi + omega * t;
+  const cosT = Math.cos(theta);
+  const sinT = Math.sin(theta);
+  const x = aRs * sinT;
+  const Z = aRs * cosT;
+  const { zCam } = eclipseCamera(aRs, rpRs, eclipseRatio);
+
+  let alpha = 1.0;
+  if (cosT > 0) {
+    const dz = Math.max(zCam - Z, 1e-6);
+    const xProj = x * (zCam / dz);
+    const rProj = rpRs * (zCam / dz);
+    const occ = lensArea(xProj, 1.0, rProj) / Math.PI;
+    alpha = Math.max(0, Math.min(1, 1.0 - occ));
+  }
+  return { theta, x, Z, alpha, zCam };
 }

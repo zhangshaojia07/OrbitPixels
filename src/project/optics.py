@@ -1,6 +1,14 @@
-"""Closed-form optics of one planet in one square cell.
+"""Solar-eclipse perspective optics for real star + real exoplanet systems.
 
-Sun: radius 1 at the origin.  Planet: radius rp at (x, 0).  Cell: [-1,1]^2.
+Units are normalised by R_star = 1:
+  - Star sphere at (0, 0, 0), radius 1.
+  - Planet sphere at (a sin(theta), 0, a cos(theta)), radius r_p = R_p / R_star.
+  - Perspective camera at (0, 0, Z_cam) looking along -Z, where
+        d = a * r_p / (eclipse_ratio - r_p)     (for r_p < 0.92)
+        Z_cam = a + d
+        tan(fov / 2) = 1.0 / Z_cam
+    so the star fills the inscribed circle of [-1, 1]^2 uniformly, and the
+    planet at theta = 0 eclipses 100% of the star (just like a solar eclipse).
 """
 
 from __future__ import annotations
@@ -11,81 +19,95 @@ import numpy as np
 def lens_area(d, r1, r2):
     """Overlap area of two circles with radii r1, r2 at centre distance d."""
     d = np.abs(np.asarray(d, dtype=np.float64))
-    out = np.zeros_like(d)
-    full = d <= abs(r1 - r2)
-    out[full] = np.pi * min(r1, r2) ** 2
+    r1 = np.asarray(r1, dtype=np.float64)
+    r2 = np.asarray(r2, dtype=np.float64)
+    out = np.zeros(np.broadcast(d, r1, r2).shape, dtype=np.float64)
+    d, r1, r2 = np.broadcast_arrays(d, r1, r2)
+    full = d <= np.abs(r1 - r2)
+    out[full] = np.pi * np.minimum(r1[full], r2[full]) ** 2
     part = (~full) & (d < r1 + r2)
-    dp = d[part]
-    a1 = np.clip((dp * dp + r1 * r1 - r2 * r2) / (2 * dp * r1), -1, 1)
-    a2 = np.clip((dp * dp + r2 * r2 - r1 * r1) / (2 * dp * r2), -1, 1)
-    k = (-dp + r1 + r2) * (dp + r1 - r2) * (dp - r1 + r2) * (dp + r1 + r2)
-    out[part] = r1 * r1 * np.arccos(a1) + r2 * r2 * np.arccos(a2) - 0.5 * np.sqrt(np.maximum(k, 0))
+    dp, a1r, a2r = d[part], r1[part], r2[part]
+    c1 = np.clip((dp * dp + a1r * a1r - a2r * a2r) / (2.0 * dp * a1r), -1.0, 1.0)
+    c2 = np.clip((dp * dp + a2r * a2r - a1r * a1r) / (2.0 * dp * a2r), -1.0, 1.0)
+    k = (-dp + a1r + a2r) * (dp + a1r - a2r) * (dp - a1r + a2r) * (dp + a1r + a2r)
+    out[part] = (
+        a1r * a1r * np.arccos(c1)
+        + a2r * a2r * np.arccos(c2)
+        - 0.5 * np.sqrt(np.maximum(k, 0.0))
+    )
     return out
 
 
-def _G(u, rp):
-    """Odd antiderivative of f(u) = min(1, sqrt(rp^2 - u^2)) (0 for |u| > rp)."""
-    s = np.sign(u)
-    u = np.minimum(np.abs(u), rp)
-    q = np.sqrt(max(rp * rp - 1.0, 0.0))
+def visual_orbit(a_real, rp_real):
+    """NASA Eyes-style smooth log-compressed orbital distance & visual planet
+    radius (in units of R_star = 1).
 
-    def K(v):
-        return 0.5 * (v * np.sqrt(np.maximum(rp * rp - v * v, 0)) + rp * rp * np.arcsin(np.clip(v / rp, -1, 1)))
-
-    inner = np.minimum(u, q)
-    outer = np.where(u > q, K(u) - K(q), 0.0)
-    return s * (inner + outer)
-
-
-def disk_square_area(x, rp):
-    """Area of the planet disk (centre (x,0), radius rp) inside the cell."""
-    x = np.asarray(x, dtype=np.float64)
-    a = np.clip(-1.0 - x, -rp, rp)
-    b = np.clip(1.0 - x, -rp, rp)
-    return 2.0 * (_G(b, rp) - _G(a, rp))
+    Strictly preserves inner-to-outer planet ordering in every multi-planet
+    system, keeps Z_cam well-conditioned in [4.5, 16], and makes sibling
+    planets naturally larger and more visible when transiting the pixel.
+    """
+    a = np.asarray(a_real, dtype=np.float64)
+    rp = np.asarray(rp_real, dtype=np.float64)
+    a_vis = 2.6 + 3.2 * np.log1p(np.maximum(a, 0.5) / 4.0)
+    rp_vis = np.clip(0.08 + 0.55 * rp, 0.08, 0.52)
+    return a_vis, rp_vis
 
 
-class ChannelModel:
-    """Cell-average (square mode) or sun-disc transmission (disc mode) of one
-    channel as a function of its own planet's screen offset x, for a planet
-    in front of the sun (or outside the cell).  No other planet glows at the
-    solve instants, so this is exact."""
+def eclipse_camera(a_over_rs, rp_over_rs, eclipse_ratio: float = 1.05):
+    """Return (Z_cam, tan_half_fov) for perspective solar-eclipse framing."""
+    a = np.asarray(a_over_rs, dtype=np.float64)
+    rp = np.asarray(rp_over_rs, dtype=np.float64)
+    denom = np.maximum(eclipse_ratio - rp, 0.13)
+    d = np.where(rp < 0.92, a * rp / denom, np.maximum(a * rp / denom, 1.8 * rp))
+    z_cam = a + d
+    tan_half = 1.0 / z_cam
+    return z_cam, tan_half
 
-    def __init__(self, rp: float, bg: np.ndarray, mode: str):
-        self.rp, self.bg, self.mode = rp, np.asarray(bg, dtype=np.float64), mode
-        self.reach = 1.0 + rp
-        if mode == "square":
-            self.base = (np.pi + (4.0 - np.pi) * self.bg) / 4.0
-        elif mode == "disc":
-            self.base = np.ones(3)
-        else:
-            raise ValueError(mode)
-        self.hi = self.base.copy()
-        self.lo = self.value(np.zeros(3), np.arange(3))
 
-    def value(self, x, ch):
-        """Value of channel ch when its planet is in front at offset x."""
-        x = np.abs(np.asarray(x, dtype=np.float64))
-        lens = lens_area(x, 1.0, self.rp)
-        if self.mode == "disc":
-            return 1.0 - lens / np.pi
-        bg = self.bg[ch]
-        u = lens * (1.0 - bg) + disk_square_area(x, self.rp) * bg
-        return self.base[ch] - u / 4.0
+def eclipse_reach_angle(a_over_rs, rp_over_rs, eclipse_ratio: float = 1.05):
+    """Positive angle theta_reach where the planet just leaves the star's edge."""
+    a = np.asarray(a_over_rs, dtype=np.float64)
+    rp = np.asarray(rp_over_rs, dtype=np.float64)
+    z_cam, _ = eclipse_camera(a, rp, eclipse_ratio)
+    # Contact condition: a * sin(th) * z_cam / (z_cam - a * cos(th)) = 1 + rp * z_cam / (z_cam - a * cos(th))
+    # Rearranging: a * (z_cam * sin(th) + cos(th)) = z_cam * (1 + rp)
+    # Solve R_amp * sin(th + phi) = rhs where R_amp = a * sqrt(z_cam^2 + 1)
+    # Actually: a * z_cam * sin(th) + a * cos(th) = z_cam + rp * z_cam
+    amp = a * np.hypot(z_cam, 1.0)
+    phi = np.arctan2(1.0, z_cam)
+    rhs = z_cam * (1.0 + rp)
+    s = np.clip(rhs / np.maximum(amp, 1e-12), -1.0, 1.0)
+    th = np.arcsin(s) - phi
+    return np.clip(th, 1e-6, 0.49 * np.pi)
 
-    def invert(self, v, ch, iters: int = 60):
-        """|x| in [0, reach] with value(|x|) = v (value increases with |x|)."""
-        v = np.asarray(v, dtype=np.float64)
-        lo = np.zeros_like(v)
-        hi = np.full_like(v, self.reach)
-        for _ in range(iters):
-            mid = 0.5 * (lo + hi)
-            below = self.value(mid, ch) < v
-            lo = np.where(below, mid, lo)
-            hi = np.where(below, hi, mid)
-        return 0.5 * (lo + hi)
 
-    def mapping(self):
-        """Common scale s and per-channel offsets so target = lo + s * p."""
-        s = float(np.min(self.hi - self.lo))
-        return self.lo.copy(), s
+def eclipse_transmission(theta, a_over_rs, rp_over_rs, eclipse_ratio: float = 1.05):
+    """Fraction of star disc uncovered (in [0, 1]) at orbital angle `theta`."""
+    th = np.asarray(theta, dtype=np.float64)
+    a = np.asarray(a_over_rs, dtype=np.float64)
+    rp = np.asarray(rp_over_rs, dtype=np.float64)
+    z_cam, _ = eclipse_camera(a, rp, eclipse_ratio)
+
+    cos_t = np.cos(th)
+    sin_t = np.sin(th)
+    dz = np.maximum(z_cam - a * cos_t, 1e-6)
+    x_proj = (a * sin_t) * (z_cam / dz)
+    r_proj = rp * (z_cam / dz)
+    occ = lens_area(x_proj, 1.0, r_proj) / np.pi
+    return np.where(cos_t > 0.0, np.clip(1.0 - occ, 0.0, 1.0), 1.0)
+
+
+def eclipse_invert(alpha, a_over_rs, rp_over_rs, eclipse_ratio: float = 1.05, iters: int = 30):
+    """Positive angle theta in [0, theta_reach] with eclipse_transmission(theta) == alpha."""
+    alpha = np.clip(np.asarray(alpha, dtype=np.float64), 0.0, 1.0)
+    lo = np.zeros_like(alpha)
+    hi = eclipse_reach_angle(a_over_rs, rp_over_rs, eclipse_ratio)
+    lo, hi = np.broadcast_arrays(lo, hi)
+    lo = lo.copy()
+    hi = hi.copy()
+    for _ in range(iters):
+        mid = 0.5 * (lo + hi)
+        below = eclipse_transmission(mid, a_over_rs, rp_over_rs, eclipse_ratio) < alpha
+        lo = np.where(below, mid, lo)
+        hi = np.where(below, hi, mid)
+    return 0.5 * (lo + hi)

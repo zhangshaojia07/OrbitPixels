@@ -1,9 +1,8 @@
 /**
- * Main application controller:
- * - Upload + size check + Demo pair
- * - View state machine: Image -> ZoomingIn -> System3D -> ZoomingOut -> Image
- * - Stats + WebGL readPixels self-check
- * - Live pixel δ(t) inspector chart
+ * Main application controller for Real-Star Exoplanet Orbit Pixels:
+ * - Upload + size check + Demo pair + Time-lapse & Star colour saturation controls
+ * - Seamless perspective transition: Image -> ZoomingIn -> System3D -> ZoomingOut -> Image
+ * - Live NASA star metadata cache & transit light-curve inspector
  */
 
 import { planetState } from './kinematics.js';
@@ -19,17 +18,16 @@ function b64ToBytes(b64) {
 }
 
 function decodeResponse(json) {
-  const c1Bytes = b64ToBytes(json.c1_b64);
-  const c2Bytes = b64ToBytes(json.c2_b64);
   return {
     params: json.params,
     report: json.report,
     shape: json.report.shape,
-    R0: json.report.R0,
-    lo: json.lo,
-    scale: json.scale,
-    c1: new Float32Array(c1Bytes.buffer),
-    c2: new Float32Array(c2Bytes.buffer),
+    orbit: new Float32Array(b64ToBytes(json.orbit_b64).buffer),
+    star: new Float32Array(b64ToBytes(json.star_b64).buffer),
+    meta: new Float32Array(b64ToBytes(json.meta_b64).buffer),
+    sib1: new Float32Array(b64ToBytes(json.sib1_b64).buffer),
+    starIdx: new Int32Array(b64ToBytes(json.star_idx_b64).buffer),
+    planetLocal: b64ToBytes(json.planet_local_b64),
     img1: b64ToBytes(json.img1_b64),
     img2: b64ToBytes(json.img2_b64),
   };
@@ -39,12 +37,13 @@ function easeInOut(u) {
   return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
 }
 
-// DOM refs
 const glCanvas = document.getElementById('gl-canvas');
 const threeContainer = document.getElementById('three-container');
 const modePill = document.getElementById('mode-pill');
 const hud3d = document.getElementById('hud-3d');
+const btnTilt3d = document.getElementById('btn-tilt-3d');
 const btnExit3d = document.getElementById('btn-exit-3d');
+const timeBadge = document.getElementById('time-badge');
 const loadingOverlay = document.getElementById('loading-overlay');
 const loadingText = document.getElementById('loading-text');
 const statsGrid = document.getElementById('stats-grid');
@@ -64,7 +63,8 @@ const meta2 = document.getElementById('meta-img2');
 const uploadError = document.getElementById('upload-error');
 const resSlider = document.getElementById('res-slider');
 const resVal = document.getElementById('res-val');
-const modeSelect = document.getElementById('mode-select');
+const tlSlider = document.getElementById('timelapse-slider');
+const tlVal = document.getElementById('timelapse-val');
 const btnSolve = document.getElementById('btn-solve');
 const btnDemo = document.getElementById('btn-demo');
 const sidePanel = document.getElementById('side-panel');
@@ -72,16 +72,39 @@ const btnTogglePanel = document.getElementById('btn-toggle-panel');
 const btnShowPanel = document.getElementById('btn-show-panel');
 
 let appData = null;
-let inspectedCell = null; // [col, row]
-let viewState = 'image'; // 'image' | 'zooming-in' | 'system3d' | 'zooming-out'
+let catalogMeta = null;
+let inspectedCell = null;
+let viewState = 'image';
 let anim = null;
+const starCache = new Map();
 
-const player = new Player({ duration: 40.0 });
+const player = new Player({ duration: 30.0 });
+
+function getTimelapse() {
+  return Math.round(Math.pow(10, parseFloat(tlSlider.value)));
+}
+
+async function fetchStarInfo(si) {
+  const key = `${si}_${appData?.params.timelapse}`;
+  if (starCache.has(key)) return starCache.get(key);
+  const q = new URLSearchParams({
+    timelapse: String(appData.params.timelapse),
+  });
+  const resp = await fetch(`/api/star/${si}?${q}`);
+  if (!resp.ok) return null;
+  const info = await resp.json();
+  starCache.set(key, info);
+  return info;
+}
 
 const imageView = new ImageView(glCanvas, {
   onHover: (col, row) => {
     if (viewState === 'image') {
       inspectedCell = col >= 0 ? [col, row] : null;
+      if (col >= 0 && appData) {
+        const si = appData.starIdx[row * appData.shape[1] + col];
+        fetchStarInfo(si); // warm cache asynchronously
+      }
     }
   },
   onClickCell: (col, row) => {
@@ -101,13 +124,19 @@ btnExit3d.addEventListener('click', () => {
   if (viewState === 'system3d') startZoomOut();
 });
 
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && viewState === 'system3d') {
-    startZoomOut();
-  }
+btnTilt3d.addEventListener('click', () => {
+  if (viewState !== 'system3d') return;
+  const fromPose = systemView.capturePose();
+  const toPose = systemView.defaultOrbitPose();
+  viewState = 'tilting';
+  systemView.setInteractive(false);
+  anim = { phase: 'tiltOnly', t0: performance.now(), dur: 850, fromPose, toPose };
 });
 
-// Side panel collapse
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && viewState === 'system3d') startZoomOut();
+});
+
 btnTogglePanel.addEventListener('click', () => {
   sidePanel.classList.add('collapsed');
   btnShowPanel.classList.remove('hidden');
@@ -117,27 +146,28 @@ btnShowPanel.addEventListener('click', () => {
   btnShowPanel.classList.add('hidden');
 });
 
-// View transitions
-function startZoomIn(col, row) {
+async function startZoomIn(col, row) {
   viewState = 'zooming-in';
   inspectedCell = [col, row];
   imageView.interactive = false;
-  systemView.setCell(appData, col, row);
+  const si = appData.starIdx[row * appData.shape[1] + col];
+  const info = await fetchStarInfo(si);
+  systemView.setSystem(appData, col, row, info);
   systemView.setInteractive(false);
+
   const startCam = { ...imageView.cam };
   const targetCam = imageView.cellZoomCamera(col, row);
   anim = {
     phase: 'fly2d',
     t0: performance.now(),
-    dur1: 700,
-    dur2: 900,
+    dur1: 680,
+    dur2: 950,
     startCam,
     targetCam,
-    savedCam: startCam,
-    edgePose: null,
+    eclipsePose: null,
     orbitPose: null,
   };
-  modePill.textContent = `Zooming into pixel (${col}, ${row})…`;
+  modePill.textContent = `Zooming into ${info ? info.name : `pixel (${col}, ${row})`}…`;
 }
 
 function startZoomOut() {
@@ -145,7 +175,7 @@ function startZoomOut() {
   systemView.setInteractive(false);
   hud3d.classList.add('hidden');
   const fromPose = systemView.capturePose();
-  const edgePose = systemView.edgeOnPose();
+  const eclipsePose = systemView.eclipsePose();
   const [col, row] = systemView.cell;
   anim = {
     phase: 'tilt3d',
@@ -153,7 +183,7 @@ function startZoomOut() {
     dur1: 750,
     dur2: 650,
     fromPose,
-    edgePose,
+    eclipsePose,
     startCam: imageView.cellZoomCamera(col, row),
     targetCam: { ...imageView.homeCam },
   };
@@ -170,30 +200,34 @@ function stepTransition(now) {
       imageView.cam.cy = anim.startCam.cy + (anim.targetCam.cy - anim.startCam.cy) * e;
       imageView.cam.halfH = anim.startCam.halfH + (anim.targetCam.halfH - anim.startCam.halfH) * e;
       if (u >= 1) {
-        anim.phase = 'tilt3d';
-        anim.t0 = now;
+        // Keep the EXACT same perspective as in the image (no automatic tilt!)
         threeContainer.classList.remove('hidden');
         systemView.resize();
-        anim.edgePose = systemView.edgeOnPose();
-        anim.orbitPose = systemView.defaultOrbitPose();
-        systemView.applyPose(anim.edgePose, anim.orbitPose, 0);
+        const ep = systemView.eclipsePose();
+        systemView.applyPose(ep, ep, 0);
+        systemView.show3dFactor = 0.0;
         requestAnimationFrame(() => threeContainer.classList.add('visible'));
-      }
-    } else if (anim.phase === 'tilt3d') {
-      const u = Math.min(1, (now - anim.t0) / anim.dur2);
-      systemView.applyPose(anim.edgePose, anim.orbitPose, u);
-      if (u >= 1) {
         viewState = 'system3d';
         anim = null;
         systemView.setInteractive(true);
         hud3d.classList.remove('hidden');
-        modePill.textContent = `3D System · Pixel (${systemView.cell[0]}, ${systemView.cell[1]})`;
+        const info = systemView.starInfo;
+        const name = info ? `${info.name} (Obs. ${info.obs_year})` : `Pixel (${systemView.cell[0]}, ${systemView.cell[1]})`;
+        modePill.textContent = `Star View · ${name} · same image perspective (drag to orbit)`;
       }
+    }
+  } else if (viewState === 'tilting') {
+    const u = Math.min(1, (now - anim.t0) / anim.dur);
+    systemView.applyPose(anim.fromPose, anim.toPose, u);
+    if (u >= 1) {
+      viewState = 'system3d';
+      anim = null;
+      systemView.setInteractive(true);
     }
   } else if (viewState === 'zooming-out') {
     if (anim.phase === 'tilt3d') {
       const u = Math.min(1, (now - anim.t0) / anim.dur1);
-      systemView.applyPose(anim.fromPose, anim.edgePose, u);
+      systemView.applyPose(anim.fromPose, anim.eclipsePose, u);
       if (u >= 1) {
         anim.phase = 'fly2d';
         anim.t0 = now;
@@ -213,13 +247,13 @@ function stepTransition(now) {
         viewState = 'image';
         anim = null;
         imageView.interactive = true;
-        modePill.textContent = 'Image View · click any pixel to zoom into 3D';
+        modePill.textContent = 'Image View · click any star pixel to zoom into 3D';
       }
     }
   }
 }
 
-// Uploads & size validation
+// Uploads & controls
 const chosen = { f1: null, f2: null, s1: null, s2: null };
 
 function loadPreview(file, imgEl, metaEl, key) {
@@ -239,26 +273,15 @@ function loadPreview(file, imgEl, metaEl, key) {
 
 function validateUploads() {
   uploadError.classList.add('hidden');
-  if (!chosen.f1 || !chosen.f2) {
-    btnSolve.disabled = true;
-    return;
-  }
-  if (chosen.s1[0] !== chosen.s2[0] || chosen.s1[1] !== chosen.s2[1]) {
-    uploadError.textContent = `Size mismatch: ${chosen.s1[0]}×${chosen.s1[1]} vs ${chosen.s2[0]}×${chosen.s2[1]}. Images must have the same size.`;
-    uploadError.classList.remove('hidden');
-    btnSolve.disabled = true;
-    return;
-  }
-  btnSolve.disabled = false;
+  btnSolve.disabled = !(chosen.f1 && chosen.f2);
 }
 
 file1.addEventListener('change', () => loadPreview(file1.files[0], prev1, meta1, 'f1'));
 file2.addEventListener('change', () => loadPreview(file2.files[0], prev2, meta2, 'f2'));
-resSlider.addEventListener('input', () => {
-  resVal.textContent = resSlider.value;
-});
+resSlider.addEventListener('input', () => { resVal.textContent = resSlider.value; });
+tlSlider.addEventListener('input', () => { tlVal.textContent = `${getTimelapse()}×`; });
 
-function setLoading(on, msg = 'Solving planetary orbits…') {
+function setLoading(on, msg = 'Matching real NASA exoplanets…') {
   loadingText.textContent = msg;
   loadingOverlay.classList.toggle('hidden', !on);
 }
@@ -271,34 +294,30 @@ function applySolved(json) {
     threeContainer.classList.add('hidden');
     hud3d.classList.add('hidden');
     imageView.interactive = true;
-    modePill.textContent = 'Image View · click any pixel to zoom into 3D';
+    modePill.textContent = 'Image View · click any star pixel to zoom into 3D';
   }
   appData = decodeResponse(json);
   imageView.setData(appData);
-  const selfChk = imageView.selfCheck();
-  renderStats(appData.report, selfChk);
-  inspectedCell = [Math.floor(appData.shape[1] / 2), Math.floor(appData.shape[0] / 2)];
+  renderStats(appData.report);
+  const cx = Math.floor(appData.shape[1] / 2);
+  const cy = Math.floor(appData.shape[0] / 2);
+  inspectedCell = [cx, cy];
+  fetchStarInfo(appData.starIdx[cy * appData.shape[1] + cx]);
   player.setTime(0);
   player.setPlaying(true);
 }
 
-function renderStats(r, selfChk) {
+function renderStats(r) {
+  const uniqPct = ((r.unique_stars / r.total_pixels) * 100).toFixed(1);
   const rows = [
-    ['Grid', `${r.shape[1]} × ${r.shape[0]} (${r.shape[0] * r.shape[1]} systems)`],
-    ['Target mode', r.mode],
-    ['v₀', `${r.v0.toFixed(4)} rad/s`],
-    ['Minimax tol', `${r.tol.toFixed(4)} rad/s (${(r.tol_rel * 100).toFixed(2)}%)`],
-    ['Lower bound', `${r.lower_bound.toFixed(4)} rad/s`],
-    ['Orbit lanes R⁰', r.R0.map((v) => v.toFixed(2)).join(' / ')],
-    ['Min 3D gap (p-p)', `${r.gap_planets.toFixed(3)} r_s`],
-    ['Min 3D gap (p-s)', `${r.gap_sun.toFixed(3)} r_s`],
-    ['Err @ 15s (p99.9)', `${r.err15_p999.toFixed(2)} / 255`],
-    ['Err @ 30s (p99.9)', `${r.err30_p999.toFixed(2)} / 255`],
+    ['Catalog', catalogMeta ? `${catalogMeta.star_count.toLocaleString()} stars` : 'NASA Archive'],
+    ['Grid', `${r.shape[1]} × ${r.shape[0]} (${r.total_pixels.toLocaleString()} px)`],
+    ['Unique stars', `${r.unique_stars.toLocaleString()} (${uniqPct}%)`],
+    ['Time-lapse', `${r.timelapse}× real time`],
+    ['Real periods', `${r.period_min_days.toFixed(2)} – ${r.period_max_days.toFixed(0)} d`],
+    ['Img 1 (5s) err', `${(r.err1_mean * 100).toFixed(2)}% mean`],
+    ['Img 2 (20s) err', `${(r.err2_mean * 100).toFixed(2)}% mean`],
   ];
-  if (selfChk) {
-    rows.push(['GPU self-check 15s', `${selfChk.err15_p999.toFixed(2)} / 255`]);
-    rows.push(['GPU self-check 30s', `${selfChk.err30_p999.toFixed(2)} / 255`]);
-  }
   statsGrid.innerHTML = rows
     .map(([k, v]) => `<div class="k">${k}</div><div class="v">${v}</div>`)
     .join('');
@@ -306,13 +325,13 @@ function renderStats(r, selfChk) {
 
 btnSolve.addEventListener('click', async () => {
   if (!chosen.f1 || !chosen.f2) return;
-  setLoading(true, 'Uploading & solving orbits…');
+  setLoading(true, 'Uploading & matching real NASA stars…');
   try {
     const fd = new FormData();
     fd.append('img1', chosen.f1);
     fd.append('img2', chosen.f2);
     fd.append('res', resSlider.value);
-    fd.append('mode', modeSelect.value);
+    fd.append('timelapse', String(getTimelapse()));
     const resp = await fetch('/api/solve', { method: 'POST', body: fd });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({ detail: resp.statusText }));
@@ -328,11 +347,11 @@ btnSolve.addEventListener('click', async () => {
 });
 
 async function runDemo() {
-  setLoading(true, 'Generating & solving demo pair…');
+  setLoading(true, 'Matching real NASA exoplanets for demo…');
   try {
     const fd = new FormData();
-    fd.append('res', Math.min(parseInt(resSlider.value, 10), 128));
-    fd.append('mode', modeSelect.value);
+    fd.append('res', resSlider.value);
+    fd.append('timelapse', String(getTimelapse()));
     const resp = await fetch('/api/solve-demo', { method: 'POST', body: fd });
     if (!resp.ok) throw new Error('Demo solve failed');
     applySolved(await resp.json());
@@ -346,7 +365,7 @@ async function runDemo() {
 
 btnDemo.addEventListener('click', runDemo);
 
-// Inspector δ(t) chart
+// Live transit light-curve inspector (brightness alpha(t) over 0..30s)
 function drawInspector(t) {
   const ctx = deltaChart.getContext('2d');
   const W = deltaChart.width;
@@ -356,63 +375,50 @@ function drawInspector(t) {
 
   const [col, row] = inspectedCell;
   const [gH, gW] = appData.shape;
-  const idx = (row * gW + col) * 3;
-  const c1 = [appData.c1[idx], appData.c1[idx + 1], appData.c1[idx + 2]];
-  const c2 = [appData.c2[idx], appData.c2[idx + 1], appData.c2[idx + 2]];
-  const p = appData.params;
-  const tol = Math.max(appData.report.tol, 1e-4);
-  const yMax = tol * 1.2;
+  const idx = row * gW + col;
+  const o4 = idx * 4;
+  const i3 = idx * 3;
+  const phi = appData.orbit[o4];
+  const omega = appData.orbit[o4 + 1];
+  const aRs = appData.orbit[o4 + 2];
+  const rpRs = appData.orbit[o4 + 3];
+  const srgb = [appData.star[o4], appData.star[o4 + 1], appData.star[o4 + 2]];
+  const si = appData.starIdx[idx];
+  const pi = appData.planetLocal[idx];
+  const er = appData.params.eclipse_ratio;
 
   inspCoord.textContent = `(${col}, ${row})`;
-  swT1.style.background = `rgb(${appData.img1[idx]}, ${appData.img1[idx + 1]}, ${appData.img1[idx + 2]})`;
-  swT2.style.background = `rgb(${appData.img2[idx]}, ${appData.img2[idx + 1]}, ${appData.img2[idx + 2]})`;
+  swT1.style.background = `rgb(${appData.img1[i3]}, ${appData.img1[i3 + 1]}, ${appData.img1[i3 + 2]})`;
+  swT2.style.background = `rgb(${appData.img2[i3]}, ${appData.img2[i3 + 1]}, ${appData.img2[i3 + 2]})`;
+  const sc = srgb.map((v) => Math.round(Math.pow(Math.max(0, Math.min(1, v)), 1 / 2.2) * 255));
+  swNow.style.background = `rgb(${sc[0]}, ${sc[1]}, ${sc[2]})`;
 
-  const toX = (ts) => (ts / 40.0) * W;
-  const toY = (d) => H * 0.5 - (d / yMax) * (H * 0.44);
+  const toX = (ts) => (ts / 30.0) * W;
+  const toY = (a) => H - 10 - a * (H - 20);
 
-  // Zero line & ±tol dashed bounds
-  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+  // 5s & 20s markers
+  ctx.strokeStyle = 'rgba(76,201,240,0.35)';
   ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, toY(0));
-  ctx.lineTo(W, toY(0));
-  ctx.stroke();
-
-  ctx.setLineDash([4, 3]);
-  ctx.strokeStyle = 'rgba(255,107,139,0.55)';
-  for (const bound of [tol, -tol]) {
-    ctx.beginPath();
-    ctx.moveTo(0, toY(bound));
-    ctx.lineTo(W, toY(bound));
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-
-  // 15s & 30s markers
-  ctx.strokeStyle = 'rgba(76,201,240,0.28)';
-  for (const tm of [15, 30]) {
+  for (const tm of [5, 20]) {
     ctx.beginPath();
     ctx.moveTo(toX(tm), 0);
     ctx.lineTo(toX(tm), H);
     ctx.stroke();
   }
 
-  // Curves for !R, !G, !B
-  const colors = ['#00e5ff', '#ff3df0', '#ffe600'];
-  for (let k = 0; k < 3; k++) {
-    ctx.strokeStyle = colors[k];
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (let i = 0; i <= 120; i++) {
-      const ts = (i / 120) * 40.0;
-      const st = planetState(ts, c1, c2, appData.R0, p.v0, p.ramp, p.t1);
-      const x = toX(ts);
-      const y = toY(st.delta[k]);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
+  // Transit light curve alpha(t)
+  ctx.strokeStyle = `rgb(${sc[0]}, ${sc[1]}, ${sc[2]})`;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  for (let i = 0; i <= 150; i++) {
+    const ts = (i / 150) * 30.0;
+    const st = planetState(ts, phi, omega, aRs, rpRs, er);
+    const x = toX(ts);
+    const y = toY(st.alpha);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
   }
+  ctx.stroke();
 
   // Current time cursor
   ctx.strokeStyle = '#ffffff';
@@ -422,21 +428,24 @@ function drawInspector(t) {
   ctx.lineTo(toX(t), H);
   ctx.stroke();
 
-  const cur = planetState(t, c1, c2, appData.R0, p.v0, p.ramp, p.t1);
-  // Rough live swatch from front transits
-  const ch = [1, 1, 1];
-  for (let k = 0; k < 3; k++) {
-    if (cur.Z[k] > 0) {
-      const d = Math.abs(cur.x[k]);
-      const f = Math.max(0, Math.min(1, (d - (p.rp - 1)) / 2.0));
-      ch[k] = f;
-    }
+  const cur = planetState(t, phi, omega, aRs, rpRs, er);
+  const key = `${si}_${appData.params.timelapse}`;
+  const info = starCache.get(key);
+  if (info) {
+    const pl = info.planets[pi] || info.planets[0];
+    inspReadout.textContent = `${info.name} (Obs. ${info.obs_year}, ${info.teff} K) · ${pl.name} · P=${pl.per.toFixed(1)}d · ${(cur.alpha * 100).toFixed(0)}%`;
+  } else {
+    inspReadout.textContent = `Star #${si} · Rp/R★=${rpRs.toFixed(3)} · brightness ${(cur.alpha * 100).toFixed(0)}%`;
   }
-  swNow.style.background = `rgb(${Math.round(ch[0] * 255)}, ${Math.round(ch[1] * 255)}, ${Math.round(ch[2] * 255)})`;
-  inspReadout.textContent = `δ=(${cur.delta.map((v) => v.toFixed(3)).join(', ')})  ±tol=±${tol.toFixed(3)}`;
 }
 
-// Main render loop
+function formatRealDate(baseYear, tSec, timelapse) {
+  const baseMs = Date.UTC(baseYear, 5, 15, 0, 0, 0); // June 15 of observation year
+  const d = new Date(baseMs + tSec * timelapse * 1000);
+  const iso = d.toISOString(); // YYYY-MM-DDTHH:MM:SS.sssZ
+  return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
+}
+
 let lastFrame = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000);
@@ -444,23 +453,32 @@ function frame(now) {
   player.tick(dt);
   stepTransition(now);
 
+  // Live advancing real-time calendar year & date at Kx speed
+  if (appData) {
+    const K = appData.params.timelapse;
+    const baseYr = (viewState === 'system3d' && systemView.starInfo?.obs_year) ? systemView.starInfo.obs_year : 2026;
+    const dateStr = formatRealDate(baseYr, player.t, K);
+    timeBadge.textContent = `Year ${dateStr.slice(0, 4)} · ${dateStr} (${K}×) · t = ${player.t.toFixed(2)} s`;
+  }
+
   if (viewState === 'image' || viewState === 'zooming-in' || viewState === 'zooming-out') {
     imageView.render(player.t);
   }
-  if (viewState === 'system3d' || (anim && anim.phase === 'tilt3d')) {
+  if (viewState === 'system3d' || viewState === 'tilting' || (anim && anim.phase === 'tilt3d')) {
     systemView.render(player.t);
   }
   drawInspector(player.t);
   requestAnimationFrame(frame);
 }
 
-// Startup: load server config and launch demo pair
 async function init() {
   try {
     const cfg = await (await fetch('/api/config')).json();
-    resSlider.value = cfg.default_res;
-    resVal.textContent = cfg.default_res;
-    modeSelect.value = cfg.params.mode;
+    catalogMeta = cfg.catalog;
+    resSlider.value = Math.max(64, cfg.default_res);
+    resVal.textContent = resSlider.value;
+    tlSlider.value = Math.log10(cfg.params.timelapse).toFixed(2);
+    tlVal.textContent = `${Math.round(cfg.params.timelapse)}×`;
   } catch {
     // ignore
   }

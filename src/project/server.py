@@ -1,4 +1,4 @@
-"""FastAPI server for Orbit Pixels."""
+"""FastAPI server for Real-Star Exoplanet Orbit Pixels."""
 
 from __future__ import annotations
 
@@ -10,102 +10,207 @@ import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.staticfiles import StaticFiles
 
+from .catalog import Catalog, load_catalog
 from .images import load_pair
-from .render_ref import displayed_at, unmap
+from .optics import visual_orbit
 from .scene import Params, linear_to_srgb, srgb_to_linear
-from .solver import Result, solve
+from .solver import DAY_SEC, TWO_PI, Result, solve, wrap
 
 STATIC_DIR = Path(__file__).parent / "static"
+DATA_DIR = Path(__file__).parent / "data"
+DEFAULT_IMG1 = DATA_DIR / "img1.png"
+DEFAULT_IMG2 = DATA_DIR / "img2.png"
 
 
-def _eval_errors(res: Result, img1_lin: np.ndarray, img2_lin: np.ndarray):
-    errs = {}
-    for label, T, img in [("15", res.params.t1, img1_lin), ("30", res.params.t2, img2_lin)]:
-        disp = unmap(res, displayed_at(res, T, nx=256))
-        e = np.abs(linear_to_srgb(disp) - linear_to_srgb(img)) * 255.0
-        errs[f"err{label}_p999"] = float(np.percentile(e, 99.9))
-        errs[f"err{label}_max"] = float(np.max(e))
-    return errs
+def _sibling_phase(omega_s: float, per_days: float, t1: float, t2: float, seed: int) -> float:
+    """Place fast sibling planets (P <= 20 d) so they make a brief, visible
+    1-3 s transit during 0..30 s (away from t1=5s and t2=20s). Place slow
+    siblings safely to the side (theta ~ +-1.4 rad) so they never black out
+    the pixel for the whole animation."""
+    h = ((seed * 2654435761) & 0xFFFF) / 65536.0
+    if per_days > 20.0:
+        side = 1.35 if h < 0.5 else -1.35
+        return float(wrap(side + (h - 0.5) * 0.4 - omega_s * 0.5 * (t1 + t2)))
+    if h < 0.25:
+        t_cross = 1.5 + (h / 0.25) * 2.0
+    elif h < 0.75:
+        t_cross = 8.5 + ((h - 0.25) / 0.50) * 8.0
+    else:
+        t_cross = 23.0 + ((h - 0.75) / 0.25) * 5.0
+    return float(wrap(0.0 - omega_s * t_cross))
 
 
-def _solve_with_fallback(img1_lin: np.ndarray, img2_lin: np.ndarray, params: Params):
-    res = solve(img1_lin, img2_lin, params)
-    errs = _eval_errors(res, img1_lin, img2_lin)
-    if params.mode == "square" and max(errs["err15_p999"], errs["err30_p999"]) > 1.0:
-        fallback_params = replace(params, mode="disc")
-        res = solve(img1_lin, img2_lin, fallback_params)
-        errs = _eval_errors(res, img1_lin, img2_lin)
-    return res, errs
+def _sibling_visual(sa_real: float, srp_real: float, z_cam: float) -> tuple[float, float]:
+    """Keep sibling planet clearly visible in the pixel (projected radius <= 0.45 R*)
+    without ever swallowing the whole star or clipping the camera."""
+    sa_vis, srp_vis = visual_orbit(sa_real, srp_real)
+    sa_vis, srp_vis = float(sa_vis), float(srp_vis)
+    # Require srp_vis * z_cam / (z_cam - sa_vis) <= 0.45  =>  sa_vis <= z_cam * (1 - srp_vis / 0.45)
+    max_sa = z_cam * max(0.35, 1.0 - srp_vis / 0.45)
+    sa_vis = max(1.6, min(sa_vis, max_sa, z_cam - 0.8))
+    return sa_vis, srp_vis
 
 
-def _pack_response(res: Result, errs: dict, img1_lin: np.ndarray, img2_lin: np.ndarray) -> dict:
-    report = res.report()
-    report.update(errs)
-    c1_b64 = base64.b64encode(res.c1.astype(np.float32).tobytes()).decode("ascii")
-    c2_b64 = base64.b64encode(res.c2.astype(np.float32).tobytes()).decode("ascii")
+def _obs_year(star: dict, star_idx: int) -> int:
+    """Deterministic real-era observation year matching NASA Kepler/TESS/ground surveys."""
+    name = star["name"]
+    h = (star_idx * 2654435761) & 0xFF
+    if name.startswith("Kepler-"):
+        return 2011 + (h % 6)  # Kepler mission 2011-2016
+    if name.startswith("K2-"):
+        return 2015 + (h % 4)  # K2 mission 2015-2018
+    if name.startswith("TIC ") or name.startswith("TOI-"):
+        return 2019 + (h % 7)  # TESS mission 2019-2025
+    return 2014 + (h % 12)  # Ground / RV / transit surveys 2014-2025
+
+
+def _pack_response(res: Result, img1_lin: np.ndarray, img2_lin: np.ndarray, cat: Catalog) -> dict:
+    H, W = res.shape
+    p = res.params
+
+    # Texture 1: (phi, omega, a_rs, rp_rs)
+    orbit = np.stack([res.phi, res.omega, res.a_rs, res.rp_rs], axis=-1).astype(np.float32)
+
+    # Texture 2: (star_r, star_g, star_b, seed)
+    seeds = ((res.star_idx.astype(np.uint32) * 2654435761) & 0xFFFF) / 65536.0
+    star_tex = np.concatenate([res.star_rgb, seeds[..., None]], axis=-1).astype(np.float32)
+
+    # Texture 3: (z_cam, ptype, teq_norm, has_sib) + Texture 4: nearest sibling (phi_s, om_s, a_s, rp_s)
+    ptype = np.zeros((H, W), dtype=np.float32)
+    teq_norm = np.zeros((H, W), dtype=np.float32)
+    sib1 = np.zeros((H, W, 4), dtype=np.float32)
+
+    for r in range(H):
+        for c in range(W):
+            si = int(res.star_idx[r, c])
+            pi = int(res.planet_local[r, c])
+            pls = cat.stars[si]["planets"]
+            pl = pls[pi]
+            ptype[r, c] = float(pl["ptype"])
+            teq_norm[r, c] = float(np.clip((pl["teq"] - 300.0) / 2200.0, 0.0, 1.0))
+            if len(pls) > 1:
+                # Prefer a fast sibling (P <= 20d) if available so its transit is crisp & brief
+                others = [k for k in range(len(pls)) if k != pi]
+                other = min(others, key=lambda k: (0 if pls[k]["per"] <= 20.0 else 1, abs(pls[k]["a"] - pl["a"])))
+                spl = pls[other]
+                om_s = (TWO_PI / (spl["per"] * DAY_SEC)) * p.timelapse
+                phi_s = _sibling_phase(om_s, spl["per"], p.t1, p.t2, si * 13 + other)
+                zc = float(res.z_cam[r, c])
+                sa_vis, srp_vis = _sibling_visual(spl["a"], spl["rp"], zc)
+                sib1[r, c] = [phi_s, om_s, sa_vis, srp_vis]
+
+    meta_tex = np.stack(
+        [res.z_cam.astype(np.float32), ptype, teq_norm, (sib1[..., 2] > 0).astype(np.float32)],
+        axis=-1,
+    )
+
     i1_u8 = np.clip(np.round(linear_to_srgb(img1_lin) * 255.0), 0, 255).astype(np.uint8)
     i2_u8 = np.clip(np.round(linear_to_srgb(img2_lin) * 255.0), 0, 255).astype(np.uint8)
+
+    b64 = lambda arr: base64.b64encode(arr.tobytes()).decode("ascii")  # noqa: E731
     return {
-        "params": res.params.to_json(),
-        "report": report,
-        "lo": res.lo.tolist(),
-        "scale": res.scale,
-        "c1_b64": c1_b64,
-        "c2_b64": c2_b64,
-        "img1_b64": base64.b64encode(i1_u8.tobytes()).decode("ascii"),
-        "img2_b64": base64.b64encode(i2_u8.tobytes()).decode("ascii"),
+        "params": p.to_json(),
+        "report": res.report(),
+        "orbit_b64": b64(orbit),
+        "star_b64": b64(star_tex),
+        "meta_b64": b64(meta_tex),
+        "sib1_b64": b64(sib1),
+        "star_idx_b64": b64(res.star_idx.astype(np.int32)),
+        "planet_local_b64": b64(res.planet_local.astype(np.uint8)),
+        "img1_b64": b64(i1_u8),
+        "img2_b64": b64(i2_u8),
     }
 
 
-def make_demo_pair(size: int = 64):
-    """Generate two distinct, colourful synthetic images for instant demoing."""
+def make_demo_pair(size: int = 128):
+    """Load default img1.png and img2.png resized to (size, size) via Lanczos."""
+    if DEFAULT_IMG1.exists() and DEFAULT_IMG2.exists():
+        return load_pair(DEFAULT_IMG1.read_bytes(), DEFAULT_IMG2.read_bytes(), max_res=size)
     y, x = np.mgrid[0:size, 0:size]
     u = (x + 0.5) / size * 2.0 - 1.0
     v = (y + 0.5) / size * 2.0 - 1.0
     r = np.hypot(u, v)
     ang = np.arctan2(v, u)
 
-    # Image 1: ringed planet with warm gradient sky
+    # Image 1: ringed planet with warm sunset-to-indigo sky
     img1 = np.zeros((size, size, 3), dtype=np.float64)
-    img1[..., 0] = np.clip(0.15 + 0.45 * (0.5 - 0.5 * v), 0, 1)
+    img1[..., 0] = np.clip(0.12 + 0.45 * (0.5 - 0.5 * v), 0, 1)
     img1[..., 1] = np.clip(0.08 + 0.25 * (0.5 + 0.5 * u), 0, 1)
     img1[..., 2] = np.clip(0.35 + 0.55 * (0.5 + 0.5 * v), 0, 1)
     planet = r < 0.48
     stripe = 0.5 + 0.5 * np.sin(14.0 * v + 2.0 * u)
-    img1[planet, 0] = 0.95
-    img1[planet, 1] = 0.45 + 0.35 * stripe[planet]
-    img1[planet, 2] = 0.15 + 0.2 * stripe[planet]
-    # Tilted ring
+    img1[planet, 0] = 0.96
+    img1[planet, 1] = 0.45 + 0.38 * stripe[planet]
+    img1[planet, 2] = 0.14 + 0.20 * stripe[planet]
     ru = u * np.cos(0.35) - v * np.sin(0.35)
     rv = (u * np.sin(0.35) + v * np.cos(0.35)) * 3.2
     rr = np.hypot(ru, rv)
     ring = (rr > 0.58) & (rr < 0.88) & (~planet | (rv > 0))
-    img1[ring] = [0.95, 0.88, 0.55]
+    img1[ring] = [0.98, 0.90, 0.55]
 
-    # Image 2: colourful geometric compass / flower
+    # Image 2: colourful cosmic flower / compass
     img2 = np.zeros((size, size, 3), dtype=np.float64)
-    petals = 0.55 + 0.28 * np.cos(5.0 * ang)
+    petals = 0.56 + 0.28 * np.cos(5.0 * ang)
     inside = r < petals
     img2[..., 0] = 0.08 + 0.12 * (0.5 + 0.5 * u)
-    img2[..., 1] = 0.22 + 0.25 * (0.5 - 0.5 * v)
-    img2[..., 2] = 0.28 + 0.35 * (0.5 + 0.5 * v)
+    img2[..., 1] = 0.20 + 0.28 * (0.5 - 0.5 * v)
+    img2[..., 2] = 0.28 + 0.38 * (0.5 + 0.5 * v)
     img2[inside, 0] = 0.5 + 0.5 * np.cos(ang[inside] + 0.0)
     img2[inside, 1] = 0.5 + 0.5 * np.cos(ang[inside] + 2.1)
     img2[inside, 2] = 0.5 + 0.5 * np.cos(ang[inside] + 4.2)
     core = r < 0.18
-    img2[core] = [1.0, 0.96, 0.82]
+    img2[core] = [1.0, 0.96, 0.84]
 
     return srgb_to_linear(np.clip(img1, 0, 1)), srgb_to_linear(np.clip(img2, 0, 1))
 
 
 def create_app(default_params: Params, default_res: int = 128) -> FastAPI:
-    app = FastAPI(title="Orbit Pixels")
+    app = FastAPI(title="Orbit Pixels — Real Stars & Exoplanets")
+    cat = load_catalog()
 
     @app.get("/api/config")
     def get_config():
         return {
             "params": default_params.to_json(),
             "default_res": default_res,
+            "catalog": {
+                "source": cat.source,
+                "star_count": cat.n_stars,
+                "planet_count": len(cat.pl_star),
+            },
+        }
+
+    @app.get("/api/star/{star_idx}")
+    def get_star(star_idx: int, timelapse: float | None = None):
+        if not (0 <= star_idx < cat.n_stars):
+            raise HTTPException(status_code=404, detail="star_idx out of range")
+        s = cat.stars[star_idx]
+        K = timelapse if timelapse is not None else default_params.timelapse
+        rgb = cat.star_colors()[star_idx].tolist()
+        planets = []
+        for k, pl in enumerate(s["planets"]):
+            om = (TWO_PI / (pl["per"] * DAY_SEC)) * K
+            a_v, rp_v = visual_orbit(pl["a"], pl["rp"])
+            planets.append(
+                {
+                    **pl,
+                    "a_vis": float(a_v),
+                    "rp_vis": float(rp_v),
+                    "omega": om,
+                    "sib_phi": _sibling_phase(om, pl["per"], default_params.t1, default_params.t2, star_idx * 13 + k),
+                }
+            )
+        return {
+            "star_idx": star_idx,
+            "name": s["name"],
+            "teff": s["teff"],
+            "st_rad": s["st_rad"],
+            "spectype": s["spectype"],
+            "dist": s["dist"],
+            "src": s["src"],
+            "obs_year": _obs_year(s, star_idx),
+            "rgb_linear": rgb,
+            "planets": planets,
         }
 
     @app.post("/api/solve")
@@ -113,29 +218,35 @@ def create_app(default_params: Params, default_res: int = 128) -> FastAPI:
         img1: UploadFile = File(...),
         img2: UploadFile = File(...),
         res: int = Form(default_res),
-        mode: str | None = Form(None),
+        timelapse: float | None = Form(None),
     ):
-        res = int(np.clip(res, 8, 256))
+        res = int(np.clip(res, 16, 128))
         try:
             d1 = await img1.read()
             d2 = await img2.read()
             a, b = load_pair(d1, d2, max_res=res)
-            p = replace(default_params, mode=mode or default_params.mode)
-            result, errs = _solve_with_fallback(a, b, p)
+            p = replace(
+                default_params,
+                timelapse=timelapse if timelapse is not None else default_params.timelapse,
+            )
+            result = solve(a, b, p, cat)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        return _pack_response(result, errs, a, b)
+        return _pack_response(result, a, b, cat)
 
     @app.post("/api/solve-demo")
-    def api_solve_demo(res: int = Form(64), mode: str | None = Form(None)):
-        res = int(np.clip(res, 8, 256))
+    def api_solve_demo(
+        res: int = Form(default_res),
+        timelapse: float | None = Form(None),
+    ):
+        res = int(np.clip(res, 16, 128))
         a, b = make_demo_pair(res)
-        p = replace(default_params, mode=mode or default_params.mode)
-        try:
-            result, errs = _solve_with_fallback(a, b, p)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-        return _pack_response(result, errs, a, b)
+        p = replace(
+            default_params,
+            timelapse=timelapse if timelapse is not None else default_params.timelapse,
+        )
+        result = solve(a, b, p, cat)
+        return _pack_response(result, a, b, cat)
 
     if STATIC_DIR.exists():
         app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
