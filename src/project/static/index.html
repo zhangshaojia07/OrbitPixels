@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orbit Pixels — Planetary Transit Image Assembler</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <main id="stage-column">
+      <div id="viewport-wrap">
+        <canvas id="gl-canvas"></canvas>
+        <div id="three-container" class="hidden"></div>
+
+        <div id="viewport-overlay">
+          <div id="mode-pill" class="pill">Image View · click any pixel to zoom into 3D</div>
+          <div id="time-badge" class="pill mono">t = 0.00 s</div>
+        </div>
+
+        <div id="hud-3d" class="hidden">
+          <div class="hud-3d-header">
+            <span id="hud-3d-title" class="mono">Pixel (0, 0)</span>
+            <button id="btn-exit-3d" class="btn-small">← Back to Image</button>
+          </div>
+          <div class="hud-3d-body">
+            <canvas id="inset-canvas" width="96" height="96"></canvas>
+            <div id="hud-3d-metrics" class="mono"></div>
+          </div>
+          <div class="hud-3d-hint">Drag to rotate · Scroll to zoom · Click or Esc to exit</div>
+        </div>
+
+        <div id="loading-overlay" class="hidden">
+          <div class="spinner"></div>
+          <div id="loading-text">Solving planetary orbits…</div>
+        </div>
+      </div>
+
+      <!-- Video-style player bar directly underneath the image viewport -->
+      <section id="player-bar">
+        <div id="scrub-wrap">
+          <div id="scrub-track">
+            <div id="scrub-fill"></div>
+            <button class="scrub-marker" data-time="0" style="left: 0%" title="t = 0 s (All aligned)">
+              <span>0s</span>
+            </button>
+            <button class="scrub-marker marker-img" data-time="15" style="left: 37.5%" title="t = 15 s (Image 1)">
+              <span>15s · Img 1</span>
+            </button>
+            <button class="scrub-marker marker-img" data-time="30" style="left: 75%" title="t = 30 s (Image 2)">
+              <span>30s · Img 2</span>
+            </button>
+            <div id="scrub-thumb"></div>
+          </div>
+        </div>
+
+        <div id="player-controls">
+          <div class="ctrl-group">
+            <button id="btn-play" class="btn-icon" title="Play / Pause (Space)">▶</button>
+            <button id="btn-step-back" class="btn-icon" title="Step back 1 frame (,)">⏮</button>
+            <button id="btn-step-fwd" class="btn-icon" title="Step forward 1 frame (.)">⏭</button>
+            <button id="btn-ff" class="btn-icon" title="Fast-forward cycle (2× / 4× / 8×)">⏩</button>
+            <button id="btn-loop" class="btn-icon active" title="Loop 0–40 s">🔁</button>
+            <span id="player-time" class="mono">0.00 / 40.00 s</span>
+          </div>
+
+          <div class="ctrl-group speed-group">
+            <label for="speed-slider" class="muted">Speed</label>
+            <input id="speed-slider" type="range" min="-1" max="0.9031" step="0.01" value="0" />
+            <span id="speed-readout" class="mono">1.00×</span>
+            <div class="speed-presets">
+              <button class="btn-chip" data-speed="0.1">0.1×</button>
+              <button class="btn-chip" data-speed="0.5">0.5×</button>
+              <button class="btn-chip active" data-speed="1">1×</button>
+              <button class="btn-chip" data-speed="2">2×</button>
+              <button class="btn-chip" data-speed="4">4×</button>
+              <button class="btn-chip" data-speed="8">8×</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside id="side-panel">
+      <div class="panel-header">
+        <h1>Orbit Pixels</h1>
+        <button id="btn-toggle-panel" class="btn-small" title="Collapse / expand sidebar">Hide</button>
+      </div>
+
+      <div class="panel-content">
+        <section class="card">
+          <h2>Images (same size)</h2>
+          <div class="upload-grid">
+            <label class="upload-box" id="box-img1">
+              <input id="file-img1" type="file" accept="image/*" />
+              <img id="prev-img1" alt="" class="hidden" />
+              <span class="upload-label">Image 1 (t = 15 s)</span>
+              <span id="meta-img1" class="upload-meta muted">Choose file…</span>
+            </label>
+            <label class="upload-box" id="box-img2">
+              <input id="file-img2" type="file" accept="image/*" />
+              <img id="prev-img2" alt="" class="hidden" />
+              <span class="upload-label">Image 2 (t = 30 s)</span>
+              <span id="meta-img2" class="upload-meta muted">Choose file…</span>
+            </label>
+          </div>
+          <div id="upload-error" class="error-text hidden"></div>
+
+          <div class="form-row">
+            <label for="res-slider">Resolution: <strong id="res-val" class="mono">128</strong></label>
+            <input id="res-slider" type="range" min="32" max="256" step="16" value="128" />
+          </div>
+
+          <div class="form-row inline">
+            <label for="mode-select">Target</label>
+            <select id="mode-select">
+              <option value="square" selected>Square cell average</option>
+              <option value="disc">Sun disc only</option>
+            </select>
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-solve" class="btn-primary" disabled>Solve</button>
+            <button id="btn-demo" class="btn-secondary">Demo Pair</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Optimisation &amp; Physics</h2>
+          <div id="stats-grid" class="stats-grid mono">
+            <div class="muted">Solve a pair of images to see stats.</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Pixel Inspector <span id="insp-coord" class="mono muted">—</span></h2>
+          <canvas id="delta-chart" width="290" height="120"></canvas>
+          <div id="insp-swatches" class="swatches">
+            <div class="swatch-item">
+              <div id="sw-t1" class="swatch"></div>
+              <span>Img 1</span>
+            </div>
+            <div class="swatch-item">
+              <div id="sw-now" class="swatch"></div>
+              <span>Now</span>
+            </div>
+            <div class="swatch-item">
+              <div id="sw-t2" class="swatch"></div>
+              <span>Img 2</span>
+            </div>
+          </div>
+          <div id="insp-readout" class="mono small muted">Hover any pixel in Image View.</div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <button id="btn-show-panel" class="hidden">Show Panel</button>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

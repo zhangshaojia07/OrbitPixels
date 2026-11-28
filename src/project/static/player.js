@@ -1,0 +1,170 @@
+/**
+ * Video-style timeline & playback controller:
+ * play/pause, draggable scrub bar, 0.1x..8x log speed slider, fast-forward,
+ * clickable 15s / 30s markers, and keyboard shortcuts.
+ */
+
+export class Player {
+  constructor({ duration = 40.0, onSeek } = {}) {
+    this.duration = duration;
+    this.t = 0.0;
+    this.speed = 1.0;
+    this.playing = false;
+    this.loop = true;
+    this.onSeek = onSeek;
+
+    this.track = document.getElementById('scrub-track');
+    this.fill = document.getElementById('scrub-fill');
+    this.thumb = document.getElementById('scrub-thumb');
+    this.btnPlay = document.getElementById('btn-play');
+    this.btnBack = document.getElementById('btn-step-back');
+    this.btnFwd = document.getElementById('btn-step-fwd');
+    this.btnFF = document.getElementById('btn-ff');
+    this.btnLoop = document.getElementById('btn-loop');
+    this.timeEl = document.getElementById('player-time');
+    this.badgeEl = document.getElementById('time-badge');
+    this.speedSlider = document.getElementById('speed-slider');
+    this.speedReadout = document.getElementById('speed-readout');
+    this.speedChips = [...document.querySelectorAll('.btn-chip[data-speed]')];
+
+    this._bind();
+    this._syncUI();
+  }
+
+  setPlaying(p) {
+    this.playing = p;
+    this._syncUI();
+  }
+
+  togglePlay() {
+    this.setPlaying(!this.playing);
+  }
+
+  setSpeed(s) {
+    this.speed = Math.max(0.1, Math.min(8.0, s));
+    this.speedSlider.value = Math.log10(this.speed).toFixed(4);
+    this._syncUI();
+  }
+
+  setTime(t) {
+    this.t = Math.max(0, Math.min(this.duration, t));
+    this._syncUI();
+    this.onSeek?.(this.t);
+  }
+
+  tick(dtWall) {
+    if (!this.playing) return;
+    this.t += dtWall * this.speed;
+    if (this.t >= this.duration) {
+      if (this.loop) {
+        this.t = this.t % this.duration;
+      } else {
+        this.t = this.duration;
+        this.playing = false;
+      }
+    }
+    this._syncUI();
+  }
+
+  _syncUI() {
+    const pct = (this.t / this.duration) * 100;
+    this.fill.style.width = `${pct}%`;
+    this.thumb.style.left = `${pct}%`;
+    this.btnPlay.textContent = this.playing ? '⏸' : '▶';
+    this.btnLoop.classList.toggle('active', this.loop);
+    this.timeEl.textContent = `${this.t.toFixed(2)} / ${this.duration.toFixed(0)} s`;
+    this.badgeEl.textContent = `t = ${this.t.toFixed(2)} s · ${this.speed.toFixed(2)}×`;
+    this.speedReadout.textContent = `${this.speed.toFixed(2)}×`;
+    this.btnFF.classList.toggle('active', this.speed > 1.5);
+    for (const chip of this.speedChips) {
+      const val = parseFloat(chip.dataset.speed);
+      chip.classList.toggle('active', Math.abs(val - this.speed) < 0.03);
+    }
+  }
+
+  _bind() {
+    this.btnPlay.addEventListener('click', () => this.togglePlay());
+    this.btnBack.addEventListener('click', () => {
+      this.setPlaying(false);
+      this.setTime(this.t - 1 / 60);
+    });
+    this.btnFwd.addEventListener('click', () => {
+      this.setPlaying(false);
+      this.setTime(this.t + 1 / 60);
+    });
+    this.btnFF.addEventListener('click', () => {
+      const cycle = [2, 4, 8, 1];
+      const next = cycle.find((v) => v > this.speed + 0.05) ?? 1;
+      this.setSpeed(next);
+    });
+    this.btnLoop.addEventListener('click', () => {
+      this.loop = !this.loop;
+      this._syncUI();
+    });
+
+    this.speedSlider.addEventListener('input', () => {
+      const v = Math.pow(10, parseFloat(this.speedSlider.value));
+      this.speed = Math.max(0.1, Math.min(8.0, v));
+      this._syncUI();
+    });
+
+    for (const chip of this.speedChips) {
+      chip.addEventListener('click', () => this.setSpeed(parseFloat(chip.dataset.speed)));
+    }
+
+    for (const m of this.track.querySelectorAll('.scrub-marker')) {
+      m.addEventListener('pointerdown', (e) => e.stopPropagation());
+      m.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.setTime(parseFloat(m.dataset.time));
+      });
+    }
+
+    // Draggable scrub bar: pauses while dragging, restores on release
+    let dragging = false;
+    let wasPlaying = false;
+    const seekFromEvent = (e) => {
+      const rect = this.track.getBoundingClientRect();
+      const f = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      this.setTime(f * this.duration);
+    };
+
+    this.track.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      wasPlaying = this.playing;
+      this.setPlaying(false);
+      this.track.setPointerCapture(e.pointerId);
+      seekFromEvent(e);
+    });
+    this.track.addEventListener('pointermove', (e) => {
+      if (dragging) seekFromEvent(e);
+    });
+    this.track.addEventListener('pointerup', () => {
+      if (!dragging) return;
+      dragging = false;
+      if (wasPlaying) this.setPlaying(true);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.togglePlay();
+      } else if (e.key === ',') {
+        this.setPlaying(false);
+        this.setTime(this.t - 1 / 60);
+      } else if (e.key === '.') {
+        this.setPlaying(false);
+        this.setTime(this.t + 1 / 60);
+      } else if (e.key === 'ArrowLeft') {
+        this.setTime(this.t - 1.0);
+      } else if (e.key === 'ArrowRight') {
+        this.setTime(this.t + 1.0);
+      } else if (e.key === '[') {
+        this.setSpeed(this.speed / 1.5);
+      } else if (e.key === ']') {
+        this.setSpeed(this.speed * 1.5);
+      }
+    });
+  }
+}
