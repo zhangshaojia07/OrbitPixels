@@ -10,7 +10,7 @@
 
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { planetState, evolvedState, clockAt, TAU } from './kinematics.js';
+import { planetState, evolvedState, clockAt, timingReadout, TAU } from './kinematics.js';
 
 const ORBIT_FOV = 42.0;
 
@@ -424,13 +424,12 @@ export class SystemView3D {
       ? `<div>Siblings: ${sibCount} (${s.planets.filter((_, k) => k !== this.primaryOrbit.primaryLocal).map((x) => x.name).slice(0, 3).join(', ')}${sibCount > 3 ? '…' : ''})</div>`
       : `<div>Siblings: none known</div>`;
 
-    const yrStr = s.obs_year ? `Observed ${s.obs_year}` : 'Observed 2024';
-    const moonStr = p.ptype >= 2 ? ' + exomoon' : '';
+    const moonStr = p.ptype >= 2 ? ' + illustrative exomoon' : '';
 
     this.metricsEl.innerHTML = `
       <div style="color:#4cc9f0;font-weight:600">${p.name} (${typeNames[p.ptype] || 'Planet'}${moonStr})</div>
       <div>Star: ${s.teff} K · ${s.st_rad} R☉ · ${distStr}</div>
-      <div style="color:#a7f3d0">${s.src} · ${yrStr}</div>
+      <div style="color:#a7f3d0">${s.src}</div>
       <div>Size: ${p.rade} R⊕ · R_p/R★ = ${p.rp.toFixed(4)}</div>
       <div>Orbit: P = ${p.per.toFixed(2)} d · a = ${p.a.toFixed(2)} R★</div>
       ${sibLine}
@@ -543,7 +542,7 @@ export class SystemView3D {
     const liveEl = document.getElementById('hud-live-alpha');
     if (liveEl) {
       const initial=this.data.epochs[0].omega[this.index];
-      liveEl.textContent = `P birth/current: ${(TAU/initial*365.25).toFixed(4)} / ${(TAU/st.omega*365.25).toFixed(4)} d · ω ${initial.toFixed(3)} → ${st.omega.toFixed(3)} rad/yr · Δω ${((st.omega/initial-1)*100).toFixed(5)}% · a ${this.data.physicalRadius[this.index].toFixed(5)} → ${st.physicalRadius.toFixed(5)} R★ · k ${st.k.toExponential(2)} /yr · θ ${st.theta.toFixed(4)} · ${st.years.toFixed(2)} yr elapsed`;
+      liveEl.textContent = `P birth/current: ${(TAU/initial*365.25).toFixed(4)} / ${(TAU/st.omega*365.25).toFixed(4)} d · ω ${initial.toFixed(3)} → ${st.omega.toFixed(3)} rad/yr · Δω ${((st.omega/initial-1)*100).toFixed(5)}% · a ${this.data.physicalRadius[this.index].toFixed(5)} → ${st.physicalRadius.toFixed(5)} R★ · θ ${st.theta.toFixed(4)} · ${st.years.toFixed(2)} yr elapsed\n${timingReadout(this.data,st,this.index)}`;
     }
     this._renderInset(t);
   }

@@ -1,8 +1,8 @@
-"""Vectorised inverse optics + epoch-local tidal phase matching.
+"""Vectorised inverse optics + epoch-local TTV-constrained phase matching.
 
 The initial periods use the two front-transit phase branches and neighbouring
 integer revolution counts. Every later image is solved with an independent
-signed tidal coefficient for each persistent planet, using bracketed roots of
+bounded log frequency change for each persistent planet, using bracketed roots of
 an analytical integral INCLUDING the subsequent normal-speed reveal.
 """
 from dataclasses import dataclass
@@ -48,61 +48,54 @@ def initial_periods(alpha, preferred, reveal_years):
     return best
 
 
-def tidal_parameters(x, phase, omega, initial_omega, R0, duration, reveal, inverse_angle):
-    """Solve both front branches; restore close to birth periods to avoid drift.
+def timing_parameters(target, phase, omega, initial, R0, reveal, period_fraction,
+                      min_cycles, inverse_angle, transmission):
+    """Choose a common duration and solve *inside* the measured frequency bounds.
 
-    q0 is a weak restoring reference, not a constraint on reconstruction. A
-    nearby complete revolution supplies a root within O(1/orbit_count).
-    A bracket expands if necessary, then 48 bounded bisections solve every
-    planet at once. The radius in the inverse optics is evaluated at q.
+    P/P_birth lies in [1-h,1+h]. The extrema of the analytic epoch integral
+    are attained at the two endpoint frequencies because it increases with q.
     """
-    q0 = np.log(initial_omega / omega)
-    best = None
-    best_cost = np.full_like(x, np.inf)
+    center = np.log(initial / omega)
+    lower = center - np.log1p(period_fraction)
+    upper = center - np.log1p(-period_fraction)
+    mean_frequency = omega * exprel(center)
+    headroom = np.minimum(mean_frequency - omega * exprel(lower),
+                          omega * exprel(upper) - mean_frequency)
+    # A complete turn on either side covers nearest winding and optical-branch
+    # motion (front angles stay within π/2), even before the reveal adds travel.
+    duration = max(float(np.max(TAU / headroom)), min_cycles * TAU / omega.min())
+    base = mean_frequency * duration + initial * reveal
+    natural = np.remainder(phase + base, TAU)
+    alpha = inverse_angle(target, R0)
+    best = np.zeros_like(omega)
+    cost = np.full_like(omega, np.inf)
     for sign in (1, -1):
-        def angle(q):
-            r = radius(R0, omega * np.exp(q), initial_omega)
-            return sign * inverse_angle(x, r)
-
-        def travel(q):
-            return omega * (duration * exprel(q) + reveal * np.exp(q))
-
-        base = travel(q0)
-        target_angle = angle(q0)
-        # Work with a small residual instead of subtracting two huge phases.
-        residual = (phase + base - target_angle + np.pi) % TAU - np.pi
-
-        def f(q):
-            return residual + omega * (duration * (exprel(q) - exprel(q0))
-                   + reveal * (np.exp(q) - np.exp(q0))) - (angle(q) - target_angle)
-
-        width = 8 * np.pi / (omega * duration)
-        low, high = q0 - width, q0 + width
-        for _ in range(20):
-            failed = (f(low) > 0) | (f(high) < 0)
-            if not np.any(failed):
-                break
-            width = np.where(failed, width * 2, width)
-            low, high = q0 - width, q0 + width
-        else:
-            raise ValueError('Could not bracket tidal evolution; increase migration_cycles')
+        # Nearest complete revolution for this front-transit branch.
+        residual = (natural - sign * alpha + np.pi) % TAU - np.pi
+        lo, hi = lower.copy(), upper.copy()
         for _ in range(48):
-            mid = (low + high) / 2
-            negative = f(mid) < 0
-            low = np.where(negative, mid, low)
-            high = np.where(negative, high, mid)
-        q = (low + high) / 2
-        r = radius(R0, omega * np.exp(q), initial_omega)
-        cost = np.abs(q - q0)
-        take = cost < best_cost
-        best = q if best is None else np.where(take, q, best)
-        best_cost = np.minimum(cost, best_cost)
-    if not np.all(np.isfinite(best_cost)):
-        raise ValueError('Optical reach exceeded; increase migration_cycles')
-    return best
+            mid = (lo + hi) / 2
+            final = omega * np.exp(mid)
+            shift = duration * (omega * exprel(mid) - mean_frequency) + reveal * (final - initial)
+            trial = sign * alpha + residual + shift
+            r = radius(R0, final, initial)
+            # Compare the unwrapped trial angle with the optical root directly.
+            # One forward transmission replaces a nested 32-step optical inverse.
+            front = np.clip(sign * trial, 0, np.pi/2)
+            light = transmission(front, r)
+            # Use an interior transmission for plateaus at black and white.
+            below_positive = (sign * trial < 0) | ((sign * trial < np.pi/2) & (light < target))
+            below = below_positive if sign == 1 else ~below_positive
+            lo = np.where(below, mid, lo)
+            hi = np.where(below, hi, mid)
+        q = (lo + hi) / 2
+        distance = np.abs(q - center)
+        best = np.where(distance < cost, q, best)
+        cost = np.minimum(cost, distance)
+    return duration, best
 
 
-def solve_evolution(targets, params, preferred, R0, inverse_angle):
+def solve_evolution(targets, params, preferred, R0, inverse_angle, transmission, period_fraction):
     """Original multi-image epoch algorithm, with branch-specific inverse optics."""
     started = time.perf_counter()
     shape = targets[0].shape
@@ -127,12 +120,9 @@ def solve_evolution(targets, params, preferred, R0, inverse_angle):
 
     for j, target in enumerate(mapped):
         if j:
-            # Shared clock: the slowest current planet determines ONE duration.
-            # >=100 periods keeps the optical lanes well conditioned even when
-            # callers request short migration epochs.
-            duration = max(params.migration_cycles, 100) * TAU / float(omega.min())
-            q = tidal_parameters(target, phase, omega, initial,
-                                 R0, duration, reveal, inverse_angle)
+            duration, q = timing_parameters(
+                np.clip(target, 1e-12, 1-1e-12), phase, omega, initial, R0, reveal,
+                period_fraction, params.migration_cycles, inverse_angle, transmission)
             add('migration', j, duration, params.transition, q)
         add('reveal', j, reveal, params.reveal, np.zeros(shape))
         formations.append(screen)

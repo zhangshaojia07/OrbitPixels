@@ -72,6 +72,8 @@ export function decodeResponse(json) {
     sib1: new Float32Array(bytes(json.sib1_b64).buffer),
     starIdx: new Int32Array(bytes(json.star_idx_b64).buffer),
     planetLocal: bytes(json.planet_local_b64),
+    fitIndex: json.fit_index_b64 ? new Uint16Array(bytes(json.fit_index_b64).buffer) : null,
+    directFit: json.direct_fit_b64 ? bytes(json.direct_fit_b64) : null,
     planetRadius: new Float64Array(bytes(json.planet_radius_b64).buffer),
     catalogOmega: new Float64Array(bytes(json.catalog_omega_b64).buffer),
     physicalRadius: new Float64Array(bytes(json.physical_radius_b64).buffer),
@@ -103,6 +105,25 @@ export function evolvedState(data,t,i) {
   return {...c,...planetState(0,theta,0,aRs,data.planetRadius[i],data.params.eclipse_ratio),
     omega,aRs,turns:e.turns[i]+laps,k:2*e.q[i]/(3*e.duration_years),
     physicalRadius:data.physicalRadius[i]*ratio};
+}
+
+// Effective frequency differences are always relative to the simulated birth
+// orbit, even after multiple epochs. The donor's period remains observational.
+export function timingReadout(data, state, i) {
+  const fit = data.timing_fits[data.fitIndex[i]];
+  const h = fit.period_fraction;
+  const birth = data.epochs[0].omega[i];
+  const lo = -h / (1 + h), hi = h / (1 - h);
+  const end = state.epoch.omega[i] * Math.exp(state.epoch.q[i]);
+  const selected = end - birth;
+  const source = data.directFit[i] ? 'Assigned planet' : 'Period-matched analogue';
+  return [
+    `${source} · ${fit.planet} (KOI ${fit.koi}, P = ${fit.orbit_days} d)`,
+    `Kepler timing fit · ${fit.amplitude_min} ± ${fit.sigma_min} min over ${fit.modulation_days} ± ${fit.sigma_days} d · ${fit.count} transits`,
+    'Model · sustained transit-timing perturbation (extrapolated)',
+    `Allowed Δω from birth · ${(birth*lo).toPrecision(3)} to +${(birth*hi).toPrecision(3)} rad/yr (${(100*lo).toPrecision(3)} to +${(100*hi).toPrecision(3)}%)`,
+    `Selected endpoint Δω · ${selected.toPrecision(4)} rad/yr (${(100*selected/birth).toPrecision(4)}%)`,
+  ].join('\n');
 }
 
 export function updateOrbitTextures(data,t,orbit,meta,siblings) {

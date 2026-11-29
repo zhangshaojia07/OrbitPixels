@@ -1,107 +1,66 @@
-# Orbit Pixels — Real Stars & Exoplanets
+# Orbit Pixels — Out of Sync
 
-Each pixel remains a **real NASA star and its planetary system**, using the
-bundled offline catalogue, original catalogue selector, Planck colours and
-solar-eclipse perspective renderer. The completed multi-image tidal implementation
-has been ported here from the uncommitted `main` work, rather than rebuilt.
+Each pixel shows a star, an encoding planet and any known siblings drawn from the bundled NASA catalogue. All planets begin at the same angle. Slightly different eclipse phases reveal the luminance of each uploaded PNG. Kepler transit timing measurements constrain how the encoding planets can drift during subsequent reveals.
 
-All encoding planets start at phase zero. Adapted constant initial periods reveal
-the first image; analytical exponential tidal migration then reveals an arbitrary
-ordered sequence using the same systems. Images retain this branch's greyscale
-luminance encoding and `N×N` Lanczos resize. Catalogue periods are displayed
-separately from hypothetical birth/current periods.
+## Run on macOS
 
-## Quickstart
+From this checkout, with Python 3.12 installed, run:
 
-Requires [uv](https://docs.astral.sh/uv/) and Python ≥ 3.12 (all NASA catalog data and Three.js assets are bundled offline).
-
-```bash
-git clone <repo-url>
-cd <repo-dir>
-git checkout real-stars
-uv sync
-uv run project serve
+```sh
+cd /Users/hercules/Projects/orbit-pixels
+test -x .venv/bin/python || python3.12 -m venv .venv
+source .venv/bin/activate
+command -v uv >/dev/null || python -m pip install uv
+uv sync --active --locked --inexact --python "$VIRTUAL_ENV/bin/python"
+project serve --host 127.0.0.1 --port 8001 --res 32
 ```
 
-Open **http://127.0.0.1:8000** in your browser. It automatically loads the default `img1.png` / `img2.png` pair at `128×128`.
+Keep that terminal open. Open [Orbit Pixels in Safari](http://127.0.0.1:8001/) or run this in a second terminal:
 
-## Controls
+```sh
+open -a Safari http://127.0.0.1:8001/
+```
 
-- **Upload images:** Pick any number of PNG images in the right sidebar (both are resized to `N×N` with Lanczos resampling) reorder or remove them and click **Generate images**.
-- **Video player (under the image):**
-  - `Space` — Play / Pause
-  - Drag the scrub bar to seek live (pauses while dragging, resumes on release), or click any numbered image-formation marker
-  - Speed slider (`0.1×`–`8×`), **`⏩`** fast-forward cycle, `,` / `.` frame step, `←` / `→` seek ±1 s, `[` / `]` speed down/up
-- **Zoom & 3D Star System View:**
-  - Scroll to zoom, drag to pan in Image View
-  - **Click any pixel** to zoom straight into that real star system (keeping the exact image perspective)
-  - Drag to orbit in 3D, click **Tilt 3D** for an angled orbital view, or click (without dragging) / press `Esc` to return to Image View
+The first installation may need internet access. The catalogue, timing fits, demo images and Three.js assets are bundled. On future starts, activate the same environment and run the final server command. If Safari cannot connect, check that the terminal reports Uvicorn running on the same address. A live backend responds to `curl -fsS http://127.0.0.1:8001/api/config` with catalogue counts.
 
-## CLI Commands
+Choose **Add PNG images**, arrange the list, select the resolution and click **Generate images**. The demo uses the two bundled images in alternation. Use the numbered thumbnails to seek to formations. Hover over a pixel for its timing source and frequency graph. Click a pixel to enter its real system, use **Tilt 3D** to orbit, and press **Esc** to return. Reveal, fast-forward and hold durations are in screen seconds. The hold pauses the shared physical clock.
 
-```bash
-# Interactive web server (defaults: --res 128 --timelapse 80 --port 8000)
-uv run project serve --timelapse 80 --res 128
+## What the data determines
 
-# Solve an ordered sequence; screen timing is independent of the common physical clock
-uv run project solve img1.png img2.png img3.png --timelapse 80 --res 128 \
-  --reveal 15 --transition 5 --hold 2.5 --gif out.gif --json sequence.json
+- The NASA Exoplanet Archive snapshot contains 10,400 hosts and 12,251 planets and candidates from the composite and TOI tables. The original catalogue selector assigns an identity once. Its catalogue period guides the choice of a positive constant birth frequency among the two eclipse-phase branches and neighbouring whole-turn solutions for the first reveal. The observed and simulated periods can differ substantially. [NASA planetary system fields](https://exoplanetarchive.ipac.caltech.edu/docs/API_PS_columns.html)
+- The offline CSV contains 63 named planets from Table 5 of Holczer et al. (2016). Each row stores the KOI, planet, orbital period, fitted cosine amplitude and modulation period, their uncertainties, residual scatter and number of transit timings. These fits use the timing residuals relative to a linear ephemeris. Fitting the indexed observations accommodates gaps and avoids interpreting individual noisy transit intervals as real changes. Keep single-cosine fits with at least 20 timings, amplitude at least five times its fit error, modulation-period error at most 10%, modulation period at most 1,460 days, and orbital period below one tenth of the modulation period. The published fit supplies a range of measured timing behaviour without requiring a dissipation coefficient for each target. [Holczer et al., Table 5](https://arxiv.org/pdf/1606.01744#page=35)
+- A match requires the same normalised planet name and catalogue period agreement within approximately 1%. Otherwise the solver uses the observed planet nearest in log orbital period and labels it as an analogue. All 63 donors have NASA counterparts. Donor periods span 5.91–60.33 days. Outside that span the nearest endpoint is an extrapolation. Orbital period alone cannot establish dynamical similarity.
 
-# Refresh the offline NASA Exoplanet Archive catalog (optional, needs internet)
-uv run project fetch-catalog
+For donor orbital period **P**, modulation period **M** and fitted timing amplitude **A**, take the difference between consecutive values of the fitted sinusoidal timing residual. Its maximum absolute difference is `2 A |sin(π P/M)|`. With P and M in days and A in minutes, the fractional period excursion used by the solver is
 
-# Run tests
-uv run pytest -q
+```text
+h = 2 [(A − 2σA)/1440] sin(π P/(M + 2σM)) / P
+ωmin = ωbirth / (1+h)
+ωmax = ωbirth / (1−h)
+```
+
+The two-fit-error inward margin is a modelling choice. It uses the fitted periodic component only. For an analogue, transfer this dimensionless interval to the persistent planet’s simulated birth period. The bounds are absolute across all later epochs, so permitted deviations cannot compound from image to image.
+
+For fast-forward duration D, starting frequency ωs and permitted endpoint ωe, set `q = log(ωe/ωs)`. A smooth effective frequency ramp gives `ω(t) = ωs exp(q t/D)`. Integrated phase through the fast-forward and reveal of physical duration R is
+
+```text
+θend = θstart + ωs D exprel(q) + ωe R
+exprel(q) = expm1(q)/q, with exprel(0) = 1
+```
+
+For each planet, evaluate the mean ramp frequency at the lower bound, birth frequency and upper bound. D is large enough that each side of the birth solution spans at least one whole turn for every planet. The narrowest available phase range sets the shared clock. The inverse solver tries both eclipse branches and their nearest integer windings. It bisects only within the allowed endpoints, evaluates the eclipse with the changed effective radius, and prefers the solution closest to birth frequency. The same phase, complete turn count, radius and frequency carry into the next epoch. The effective Keplerian radius scales as ω to the power −2/3.
+
+**Scientific assumption.** Observed TTVs fluctuate. Sustaining an independently chosen effective offset for thousands of years, and treating it as an effective circular orbit for display, is a hypothetical extrapolation. The inspector distinguishes catalogue periods, fitted measurements, permitted variations and the optimiser’s selected endpoint. The renderer encodes **linear luminance** through eclipse geometry. The visible result also includes the star’s colour, limb-darkening and dark-blue background.
+
+## CLI and verification
+
+```sh
+project solve img1.png img2.png img3.png --res 32 --gif out.gif --json sequence.json
+python -m pytest -q
 node tests/js/kinematics.test.mjs
 node tests/js/evolution.test.mjs
 ```
 
-## Branches
+With Playwright and its Chromium browser installed, `ORBIT_BASE_URL=http://127.0.0.1:8001 python tests/port_browser_smoke.py` uploads three distinct PNGs, seeks to their formation times and compares actual framebuffer pixels with the expected luminance calculated from the source PNG bytes.
 
-- **`real-stars`** (active): Real NASA stars & exoplanets, catalogue-based, hypothetically evolving orbits, perspective ray-tracing, sibling planets & exomoons.
-- **`main`** (`f0652ea`): Earlier 3-glass-planet (`!R`, `!G`, `!B`) C² velocity-profile version (`uv run project serve --v0 1.2566`).
-
-## Port details and retained functionality
-
-- `catalog_solver.py` is the original `real-stars` solver **verbatim**, retaining
-  compact-system filters, unique-host/multiplanet priorities and optical period
-  matching. It is called once to select persistent identities for the sequence.
-  Legacy two-image Python callers remain supported.
-- `evolution.py` is the transferred multi-image solver with an inverse-optics
-  callback. Its branch/revolution search, 48-step bracketed root solve, shared
-  duration selection and restoring-frequency preference are retained. The callback
-  uses this branch's existing `eclipse_invert`, including evolving orbital radius.
-  Total eclipses use the contact edge of the allowed black phase interval to avoid
-  manufacturing a near-infinite period from a numerically zero target angle.
-- `profile.py` is copied unchanged from the completed implementation:
-  `a = a_start exp(-kt)`, `omega = omega_start exp(3kt/2)`, with the stable
-  `expm1` phase integral, wrapped phase plus complete turns, common-clock holds
-  and deterministic seeking. All durations use physical years; the normal clock
-  remains the branch's `timelapse` multiplier.
-- Real catalogue radii and periods remain available. Hypothetical birth radii
-  follow the catalogue-relative Kepler ratio; visual orbits retain the existing
-  log-compressed birth geometry and evolve with a fixed display scale. The
-  perspective framing tracks the evolved radius consistently in both renderers.
-- The NASA card, observation-date display, procedural surfaces, real sibling
-  planets, decorative exomoons, same-perspective zoom-in and opt-in **Tilt 3D**
-  remain. Siblings start at zero phase on sky-plane orbits so their additional
-  transits cannot corrupt arbitrary image reveals; their catalogue periods stay
-  constant and use the same astronomical clock. Exomoons also use that clock.
-- Ordered uploads, previews, timing controls, image markers, fast-forward effects
-  and frequency graphs are reused from the completed UI. The API accepts repeated
-  multipart `images` fields; `/api/star/{id}` and `fetch-catalog` are retained.
-
-The model uses independently adjustable hypothetical tidal torques, not actual
-predictions for these stars. The original colour/limb-darkening and background
-mapping is retained: reconstruction error measures eclipse transmission against
-target luminance, rather than claiming full-colour PNG reproduction on this branch.
-
-No catalogue fetch, expensive optimization experiment or full prior benchmark run
-is needed for this port. Bundled NASA data, demo PNGs, vendored assets and the
-original optics fixture are unchanged. Port checks cover catalogue identity,
-phase continuity, transmission reconstruction and Python/JS parity. Optional
-small offline browser check (uses an already installed Chromium):
-
-```sh
-uv run --extra browser-test python tests/port_browser_smoke.py
-```
+The timing cache is versioned at `src/project/data/kepler_ttv.csv`. To rebuild it, extract the Table 5 pages from the linked paper as layout-preserving text and run `python scripts/cache_kepler_fits.py table5.txt` from the repository root. Normal generation only reads the cache. The separate `project fetch-catalog` command refreshes the NASA snapshot.

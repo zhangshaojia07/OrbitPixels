@@ -1,4 +1,4 @@
-"""Adapt the transferred tidal sequence solver to the real-stars catalogue/optics.
+"""Match a sequence of eclipses using NASA systems and Kepler timing envelopes.
 
 The original catalogue selector remains available, unmodified, in catalog_solver.
 It supplies persistent star/planet assignments, real periods and visual geometry.
@@ -11,6 +11,7 @@ from .catalog_solver import DAY_SEC, TWO_PI, wrap, to_luminance, solve as solve_
 from .evolution import Result as EvolutionResult, solve_evolution
 from .optics import eclipse_invert, eclipse_transmission, eclipse_camera
 from .scene import Params
+from .timing import match_fits
 
 
 class Result(EvolutionResult):
@@ -30,7 +31,7 @@ class Result(EvolutionResult):
                     solve_seconds=self.solve_seconds,errors=errors,timelapse=self.params.timelapse,
                     period_min_days=float((TWO_PI/self.catalog_omega*365.25).min()),
                     period_max_days=float((TWO_PI/self.catalog_omega*365.25).max()),
-                    model='NASA systems with hypothetical exponential tidal evolution')
+                    model='Kepler TTV-constrained frequency extrapolation')
 
 
 def solve(images, params, catalog=None, legacy_catalog=None):
@@ -52,10 +53,15 @@ def solve(images, params, catalog=None, legacy_catalog=None):
     targets=[to_luminance(im) for im in images]
     def inverse(alpha,radius):
         return eclipse_invert(np.maximum(alpha,1e-12),radius,selected.rp_rs,params.eclipse_ratio,iters=32)
-    evo=solve_evolution(targets,params,preferred,selected.a_rs,inverse)
+    fit_index, direct, fraction = match_fits(cat, selected)
+    def transmission(theta, radius):
+        return eclipse_transmission(theta, radius, selected.rp_rs, params.eclipse_ratio)
+    evo=solve_evolution(targets,params,preferred,selected.a_rs,inverse,transmission,fraction)
     result=Result(**evo.__dict__)
     for key in ('star_idx','planet_local','star_rgb','rp_rs','unique_stars'):
         setattr(result,key,getattr(selected,key))
+    result.fit_index, result.direct_fit = fit_index, direct
+    result.period_fraction = fraction
     result.catalog_omega=preferred
     result.a_rs=result.R0
     result.z_cam=eclipse_camera(result.a_rs,result.rp_rs,params.eclipse_ratio)[0]

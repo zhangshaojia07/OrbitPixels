@@ -49,7 +49,7 @@ Package name stays **`project`** (do not rename `src/project` or `pyproject.toml
 ## Multi-image port (current)
 
 The initial branch description above documents the original real-star baseline.
-The active default now ports the completed exponential-tide sequence model:
+The active default uses exponential frequency ramps constrained by Kepler transit timing fits:
 `catalog_solver.py` preserves the original selector verbatim; `solver.py` adapts
 its assignments to the reused `evolution.py` and `profile.py` epoch solver.
 The UI/API use ordered image lists and dynamic formation markers. Initial phases
@@ -58,4 +58,8 @@ separately labelled. Siblings use zero-phase sky-plane orbits and the common
 physical clock; the existing visual orbit/clamp remains identical in server and
 viewer. Preserve the original eclipse optics and cached fixture. In addition to
 the commands above, run `node tests/js/evolution.test.mjs` for the ported clock.
+The allowed ranges come from `data/kepler_ttv.csv` via `timing.py`. Match an
+actual planet by name and period, otherwise identify the nearest log-period
+donor as an analogue. Keep every epoch inside the same birth-relative bounds.
+The loopback server defaults to port 8001.
 Do not replace the real catalogue/renderer with the old glass-planet model.

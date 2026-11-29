@@ -611,3 +611,5 @@ input[type=number] { background:var(--panel); color:var(--text); border:1px soli
 .time-paused #warp-rays i { animation-play-state:paused; }
 
 #planet-table { white-space:pre-line; font:11px/1.7 ui-monospace,monospace; color:var(--muted); }
+#hud-live-alpha { white-space:pre-line; }
+.timing-source { color:var(--accent, #4cc9f0); }

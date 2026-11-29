@@ -5,7 +5,7 @@
  * - Live NASA star metadata cache & transit light-curve inspector
  */
 
-import { planetState, evolvedState, clockAt, decodeResponse, TAU } from './kinematics.js';
+import { planetState, evolvedState, clockAt, decodeResponse, timingReadout, TAU } from './kinematics.js';
 import { Player } from './player.js';
 import { ImageView } from './imageview.js';
 import { SystemView3D } from './systemview.js';
@@ -261,7 +261,7 @@ filesInput.addEventListener('change',()=>{
 });
 resSlider.addEventListener('input',()=>{resVal.textContent=resSlider.value;});
 function showError(message) {uploadError.textContent=message;uploadError.classList.remove('hidden');}
-function setLoading(on,msg='Solving tidal orbital evolution…') {
+function setLoading(on,msg='Matching orbital phases within Kepler timing bounds…') {
   loadingText.textContent=msg;loadingOverlay.classList.toggle('hidden',!on);
   btnDemo.disabled=on;btnSolve.disabled=on||!chosen.length;
 }
@@ -277,8 +277,9 @@ function applySolved(json) {
   appData=decodeResponse(json);imageView.setData(appData);
   player.setTimeline(appData);
   renderStats(appData.report);
-  fetchStarInfo(appData.starIdx[Math.floor(appData.starIdx.length/2)]);
   inspectedCell=[Math.floor(appData.shape[1]/2),Math.floor(appData.shape[0]/2)];
+  fetchStarInfo(appData.starIdx[inspectedCell[1]*appData.shape[1]+inspectedCell[0]]);
+  for (const link of document.querySelectorAll('.timing-source')) link.href=appData.fit_source;
   chartCache=null;
   sequenceList.replaceChildren();
   appData.images.forEach((bytes,j)=>{
@@ -294,8 +295,10 @@ function applySolved(json) {
   player.setTime(0);player.setPlaying(true);
 }
 function renderStats(r) {
+  const direct=appData.directFit.reduce((total,flag)=>total+flag,0);
   const rows=[['NASA catalogue',`${catalogMeta?.star_count.toLocaleString()} stars`],
     ['Grid',`${r.shape[1]} × ${r.shape[0]}`],['Unique real hosts',r.unique_stars],
+    ['Timing sources',`${direct} actual · ${r.total_pixels-direct} analogue pixels`],
     ['Images',r.image_count],['Real periods',`${r.period_min_days.toFixed(2)}–${r.period_max_days.toFixed(1)} d`],
     ['Normal time-lapse',`${r.timelapse}×`],['Solve',`${r.solve_seconds.toFixed(2)} s`],
     ['Max transmission error',r.errors.reduce((a,e)=>Math.max(a,e.max),0).toExponential(2)]];
@@ -340,14 +343,15 @@ function drawInspector(t) {
   const st=evolvedState(appData,t,idx),initial=appData.epochs[0].omega[idx];
   const info=starCache.get(`${appData.starIdx[idx]}_${appData.params.timelapse}`);
   inspCoord.textContent=`(${col}, ${row})`;
-  inspReadout.textContent=`${info?.name||'NASA host #'+appData.starIdx[idx]} · ${st.years.toFixed(3)} yr elapsed · ${st.turns.toLocaleString()} revolutions`;
-  planetTable.textContent=`Catalog P: ${(TAU/appData.catalogOmega[idx]*365.25).toFixed(5)} d
+  inspReadout.textContent=`${info?.name||'NASA host #'+appData.starIdx[idx]} · ${info?.planets[appData.planetLocal[idx]].name||'Loading planet…'} · ${st.years.toFixed(3)} yr elapsed · ${st.turns.toLocaleString()} revolutions`;
+  planetTable.textContent=`NASA catalogue P: ${(TAU/appData.catalogOmega[idx]*365.25).toFixed(5)} d
 Birth → current P: ${(TAU/initial*365.25).toFixed(5)} → ${(TAU/st.omega*365.25).toFixed(5)} d
 ω: ${initial.toFixed(5)} → ${st.omega.toFixed(5)} rad/yr
 Δω: ${((st.omega/initial-1)*100).toFixed(6)}%
 a: ${appData.physicalRadius[idx].toFixed(6)} → ${st.physicalRadius.toFixed(6)} R★
 Optical radius: ${appData.R0[idx].toFixed(6)} → ${st.aRs.toFixed(6)}
-k: ${st.k.toExponential(3)} /yr · θ: ${st.theta.toFixed(6)} rad`;
+θ: ${st.theta.toFixed(6)} rad
+${timingReadout(appData,st,idx)}`;
 }
 function updateEvolution(t) {
   if(!appData)return;
@@ -360,7 +364,7 @@ function updateEvolution(t) {
     s.kind==='hold'?`Image ${j+1} formed`:t===0?'A universe in sync':`Image ${j+1} is emerging`;
   const periodDelta=warp?100*Math.expm1(-e.q.reduce((a,b)=>Math.abs(b)>Math.abs(a)?b:a,0)*c.u):0;
   const radiusDelta=warp?100*Math.expm1(-2/3*e.q.reduce((a,b)=>Math.abs(b)>Math.abs(a)?b:a,0)*c.u):0;
-  evolutionDetail.textContent=warp?`Tidal interactions are changing orbital frequencies · ${Math.round(e.duration_years*c.u).toLocaleString()} yr this transition · image ${j} → ${j+1} · ΔP up to ${Math.abs(periodDelta).toFixed(5)}% · Δa up to ${Math.abs(radiusDelta).toFixed(5)}%`:
+  evolutionDetail.textContent=warp?`Frequencies evolving within Kepler timing bounds · ${Math.round(e.duration_years*c.u).toLocaleString()} yr this transition · image ${j} → ${j+1} · ΔP up to ${Math.abs(periodDelta).toFixed(5)}% · Δa up to ${Math.abs(radiusDelta).toFixed(5)}%`:
     s.kind==='hold'?`Common clock paused · ${j+1<appData.images.length?`next: image ${j+2}`:'sequence complete'}`:
     `${j ? 'Resuming normal playback' : 'Normal playback'} · constant orbital periods · image ${j+1} of ${appData.images.length}`;
   evolutionTime.textContent=`${c.years.toLocaleString(undefined,{maximumFractionDigits:2})} years elapsed · ${(player.playing?c.speed*player.speed:0).toLocaleString(undefined,{maximumFractionDigits:2})} yr/s`;
@@ -373,7 +377,7 @@ function formatRealDate(baseYear, tSec, timelapse) {
   const d = new Date(baseMs + tSec * timelapse * 1000);
   if(!Number.isFinite(d.getTime()))return `${Math.floor(baseYear+tSec*timelapse/(365.25*86400)).toLocaleString()} · model year`;
   const iso = d.toISOString(); // YYYY-MM-DDTHH:MM:SS.sssZ
-  return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
+  return iso.split('.')[0].replace('T',' ')+' UTC';
 }
 
 let lastFrame = performance.now();
@@ -383,13 +387,11 @@ function frame(now) {
   player.tick(dt);
   stepTransition(now);
 
-  // Live advancing real-time calendar year & date at Kx speed
+  // One illustrative calendar origin for every view of the common clock.
   if (appData) {
-    const K = appData.params.timelapse;
-    const baseYr = (viewState === 'system3d' && systemView.starInfo?.obs_year) ? systemView.starInfo.obs_year : 2026;
     const clock=clockAt(appData,player.t);
-    const dateStr = formatRealDate(baseYr, clock.years*365.25*86400, 1);
-    timeBadge.textContent = `Year ${dateStr.slice(0, 4)} · ${dateStr} (${K}×) · t = ${player.t.toFixed(2)} s`;
+    const dateStr = formatRealDate(2026, clock.years*365.25*86400, 1);
+    timeBadge.textContent = `Model date ${dateStr} · t = ${player.t.toFixed(2)} s`;
   }
 
   if (viewState === 'image' || viewState === 'zooming-in' || viewState === 'zooming-out') {

@@ -30,7 +30,7 @@ def _add_physics_args(p: argparse.ArgumentParser):
     p.add_argument('--reveal', type=float, default=15)
     p.add_argument('--transition', type=float, default=5)
     p.add_argument('--hold', type=float, default=2.5)
-    p.add_argument('--migration-cycles', type=float, default=10000)
+    p.add_argument('--migration-cycles', type=float, default=1, help="Optional minimum fast-forward duration in longest orbital cycles")
 
 
 def _params(args):
@@ -131,7 +131,7 @@ def main(argv=None):
     p_serve = sub.add_parser("serve", help="Run the interactive web server.")
     _add_physics_args(p_serve)
     p_serve.add_argument("--host", default="127.0.0.1")
-    p_serve.add_argument("--port", type=int, default=8000)
+    p_serve.add_argument("--port", type=int, default=8001)
     p_serve.set_defaults(func=_cmd_serve)
 
     p_solve = sub.add_parser("solve", help="Solve an ordered PNG sequence and optionally export a GIF.")

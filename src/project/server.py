@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from .catalog import Catalog, load_catalog
+from .timing import SOURCE, load_fits
 from .images import load_pair, load_images
 from .optics import visual_orbit
 from .scene import Params, linear_to_srgb, srgb_to_linear
@@ -115,7 +116,11 @@ def _pack_response(res: Result, images, cat: Catalog) -> dict:
         "sib1_b64": b64(sib1),
         "star_idx_b64": b64(res.star_idx.astype(np.int32)),
         "planet_local_b64": b64(res.planet_local.astype(np.uint8)),
-        "version": 2,
+        "version": 3,
+        "fit_source": SOURCE,
+        "timing_fits": load_fits(),
+        "fit_index_b64": b64(res.fit_index.astype('<u2')),
+        "direct_fit_b64": b64(res.direct_fit),
         "timeline": res.timeline,
         "epochs": [dict(kind=e.kind,image=e.image,years_start=e.years_start,
                     duration_years=e.duration_years,

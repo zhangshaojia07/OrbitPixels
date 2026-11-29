@@ -1,7 +1,7 @@
 [project]
 name = "project"
 version = "0.1.0"
-description = "Out of Sync: image sequences encoded by tidal orbital evolution"
+description = "Out of Sync: orbital image sequences constrained by Kepler transit timing measurements"
 readme = "README.md"
 authors = [
     { name = "Shaojia Zhang", email = "89440594+zhangshaojia07@users.noreply.github.com" }

@@ -1,9 +1,8 @@
-"""Analytical exponential tidal migration, with physical time in Julian years.
+"""Analytical frequency ramps, with physical time in Julian years.
 
- da/dt = -k a; omega(t) = omega_start exp(3 k t / 2).
- q = 3 k D / 2 is the dimensionless log frequency change over an epoch.
- Local phases are wrapped only for numerical conditioning; complete turns are
- carried separately. Neither wrapping nor a screen-time hold resets an orbit.
+ omega(t) = omega_start exp(q t / D), with q bounded by Kepler timing data.
+ The effective Keplerian radius scales as omega^(-2/3). Local phases are
+ wrapped for numerical conditioning and complete turns are carried separately.
 """
 from dataclasses import dataclass
 import numpy as np

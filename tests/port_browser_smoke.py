@@ -1,66 +1,116 @@
-"""Small, offline browser smoke for the real-stars port; no server/downloads."""
+"""Read back real WebGL pixels after three PNG uploads; optionally use live HTTP."""
+import io
+import os
 import sys
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).parents[1]/'src'))
+
+from PIL import Image
 from fastapi.testclient import TestClient
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).parents[1] / 'src'))
 from project.server import create_app
 from project.scene import Params
 
-client=TestClient(create_app(Params(),default_res=16))
+
+def png_inputs(size):
+    inputs, targets = [], []
+    for j in range(3):
+        pixels = []
+        for y in range(size):
+            for x in range(size):
+                rgb = [(255 if (x+y) % 2 else 0,)*3,
+                       (17*x, 17*y, 255-17*x),
+                       (255 if x==y else 31, 80 if x>y else 180, 17*y)][j]
+                pixels.extend(rgb)
+        img = Image.frombytes('RGB', (size, size), bytes(pixels))
+        buf = io.BytesIO()
+        img.save(buf, format='PNG')
+        inputs.append(dict(name=f'pattern-{j}.png', mimeType='image/png', buffer=buf.getvalue()))
+        targets.append(pixels)
+    return inputs, targets
+
+
 with sync_playwright() as pw:
-    browser=pw.chromium.launch(headless=True,args=['--use-angle=swiftshader','--enable-unsafe-swiftshader'])
-    page=browser.new_page(viewport={'width':1280,'height':850})
-    errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
-    def handle(route):
-        req=route.request
-        response=client.request(req.method,req.url.replace('http://orbit.test',''),
-                                content=req.post_data_buffer,headers=req.headers)
-        route.fulfill(status=response.status_code,headers=dict(response.headers),body=response.content)
-    page.route('http://orbit.test/**',handle)
-    page.goto('http://orbit.test/')
+    browser = pw.chromium.launch(headless=True, args=['--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+    page = browser.new_page(viewport={'width':1280,'height':850}, device_scale_factor=1)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    base = os.environ.get('ORBIT_BASE_URL', 'http://orbit.test').rstrip('/')
+    if base == 'http://orbit.test':
+        client = TestClient(create_app(Params(), default_res=16))
+
+        def handle(route):
+            req = route.request
+            response = client.request(req.method, req.url.removeprefix(base),
+                                      content=req.post_data_buffer, headers=req.headers)
+            route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
+        page.route(base + '/**', handle)
+
+    assert page.goto(base + '/').status == 200
     page.wait_for_function("document.querySelectorAll('.sequence-frame').length===2",timeout=60000)
     page.locator('#sequence-list button').nth(1).click()
     page.wait_for_function("document.querySelector('#evolution-status').textContent==='Image 2 formed'")
     assert 'Unique real hosts' in page.locator('#stats-grid').inner_text()
-    page.locator('#demo-count').fill('3')
-    page.locator('#btn-demo').click()
+
+    files, targets = png_inputs(16)
+    page.locator('#files-input').set_input_files(files)
+    page.locator('#res-slider').fill('16')
+    with page.expect_response(lambda res: res.url == base + '/api/solve') as upload:
+        page.locator('#btn-solve').click()
+    assert upload.value.status == 200
+    data = upload.value.json()
     page.wait_for_function("document.querySelectorAll('.sequence-frame').length===3")
     page.locator('#sequence-list button').nth(2).click()
     page.wait_for_function("document.querySelector('#evolution-status').textContent==='Image 3 formed'")
-    # Verify the actual GPU data path against analytical primary eclipse values.
-    result=page.evaluate('''async()=>{
-      const {decodeResponse,evolvedState}=await import('/kinematics.js');
-      const {ImageView}=await import('/imageview.js');
-      const fd=new FormData();fd.append('res',4);fd.append('count',3);
-      const data=decodeResponse(await(await fetch('/api/solve-demo',{method:'POST',body:fd})).json());
-      const canvas=document.createElement('canvas');canvas.style.cssText='width:4px;height:4px;position:absolute;left:-100px';document.body.append(canvas);
-      const v=new ImageView(canvas,{});v.setData(data);v.cam={cx:2,cy:2,halfH:2};
-      let worst=0;
-      const srgb=c=>c<=.0031308?c*12.92:1.055*Math.pow(c,1/2.4)-.055;
-      for(const t of data.report.formation_times) {
-        v.render(t);const pixels=new Uint8Array(4*4*4);v.gl.readPixels(0,0,4,4,v.gl.RGBA,v.gl.UNSIGNED_BYTE,pixels);
-        for(let row=0;row<4;row++)for(let col=0;col<4;col++) {
-          const i=row*4+col,s=evolvedState(data,t,i);
+
+    # One framebuffer pixel per system exercises the image-view optical transfer.
+    # Expected brightness is calculated from the original PNG bytes, independently
+    # of the solver, its target previews, and its optical states.
+    results = page.evaluate("""async ([json, targets]) => {
+      const {decodeResponse} = await import('/kinematics.js');
+      const {ImageView} = await import('/imageview.js');
+      const data = decodeResponse(json), [h,w] = data.shape;
+      const canvas = document.createElement('canvas');
+      canvas.style.cssText = 'width:'+w+'px;height:'+h+'px;position:absolute;left:-100px';
+      document.body.append(canvas);
+      const view = new ImageView(canvas, {});
+      view.setData(data);
+      view.cam = {cx:w/2, cy:h/2, halfH:h/2};
+      const linear = v => v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
+      const srgb = c => c<=.0031308 ? c*12.92 : 1.055*c**(1/2.4)-.055;
+      return data.report.formation_times.map((t,j) => {
+        view.render(t);
+        const pixels = new Uint8Array(w*h*4), gl = view.gl;
+        gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        let max=0,sum=0;
+        for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+          const i=y*w+x;
+          const luminance = [.2126,.7152,.0722].reduce((v,a,k)=>v+a*linear(targets[j][3*i+k]/255),0);
           for(let k=0;k<3;k++) {
-            const expected=srgb((data.star[i*4+k]*.9+.1)*.855*s.alpha*Math.PI/4+data.params.bg_linear[k]*(1-Math.PI/4))*255;
-            worst=Math.max(worst,Math.abs(pixels[((3-row)*4+col)*4+k]-expected));
+            const expected=srgb((data.star[i*4+k]*.9+.1)*.855*luminance*Math.PI/4
+                                +data.params.bg_linear[k]*(1-Math.PI/4))*255;
+            const error=Math.abs(pixels[((h-1-y)*w+x)*4+k]-expected);
+            max=Math.max(max,error);
+            sum+=error;
           }
         }
-      }
-      return worst;
-    }''')
-    print('GPU primary-eclipse max byte error:',result)
-    assert result<1.1
+        return {max,mean:sum/(3*w*h)};
+      });
+    }""", [data, targets])
+    print('GPU error in 8-bit channel levels per upload:', results)
+    print('Transmission errors:', data['report']['errors'])
+    print('Timing sources:', page.locator('#stats-grid').inner_text().split('Timing sources')[1].split('pixels')[0].strip(), 'pixels')
+    print('Shared transition durations in years:', [e['duration_years'] for e in data['epochs'] if e['kind']=='migration'])
+    assert max(r['max'] for r in results) < 1.1
     page.locator('#gl-canvas').click(position={'x':400,'y':300})
-    page.wait_for_function("!document.querySelector('#hud-3d').classList.contains('hidden')")
-    assert 'Star:' in page.locator('#hud-3d-metrics').inner_text()
-    assert 'P birth/current' in page.locator('#hud-3d-metrics').inner_text()
+    page.wait_for_function("document.querySelector('#hud-live-alpha')?.textContent.includes('Selected endpoint')")
+    card = page.locator('#hud-3d-metrics').inner_text()
+    assert all(label in card for label in ('Star:', 'P birth/current', 'KOI', 'Allowed Δω'))
     page.locator('#btn-tilt-3d').click()
     page.wait_for_timeout(1000)
     page.keyboard.press('Escape')
     page.wait_for_function("document.querySelector('#mode-pill').textContent.startsWith('Image View')")
-    page.screenshot(path='/private/tmp/orbit-real-stars-port.png')
     assert not errors,errors
-    print('Three-image UI, GPU, NASA card, exact-perspective entry, Tilt 3D and exit passed.')
+    print('Three PNG uploads, formation seeking, WebGL readback, NASA/timing inspector and 3D controls passed.')
     browser.close()

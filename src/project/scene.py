@@ -28,7 +28,7 @@ class Params:
     reveal: float = 15.0
     transition: float = 5.0
     hold: float = 2.5
-    migration_cycles: float = 10000.0
+    migration_cycles: float = 1.0
 
     def __post_init__(self):
         for key in ('timelapse', 'reveal', 'transition', 'migration_cycles', 'eclipse_ratio'):
