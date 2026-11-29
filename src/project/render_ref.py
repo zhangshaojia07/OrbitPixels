@@ -14,7 +14,10 @@ def state_at(result,t):
         return result.phi+result.omega*t,result.a_rs,result.z_cam
     _,e,u,_=clock_at(result,t)
     theta,_,omega=e.at(u)
-    radius=result.R0*(result.initial_omega/omega)**(2/3)
+    if getattr(e, 'mode', 'kepler_ttv') in ('thruster', 'solar_sail'):
+        radius = result.R0
+    else:
+        radius=result.R0*(result.initial_omega/omega)**(2/3)
     orbit_dir=getattr(result,'orbit_dir',1)
     return theta*orbit_dir,radius,eclipse_camera(radius,result.rp_rs,result.params.eclipse_ratio)[0]
 

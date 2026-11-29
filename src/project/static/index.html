@@ -13,15 +13,17 @@
   <!-- smoked-glass shards (three.js, glass.js) -->
   <canvas id="glass"></canvas>
 
-  <!-- the page block: printed on the glass, mapped onto the tilted slab with matrix3d (fx.js) -->
-
-    <!-- nav slab: workspace tabs · page links · simulator toolbar · call to action -->
+  <!-- nav slab: workspace tabs · propulsion toggle · saved demos · call to action -->
   <div class="lay" id="lay-nav">
     <nav id="top-nav-bar" aria-label="Workspace switcher">
       <div class="nav-tabs">
         <svg class="logo" viewBox="0 0 46 40" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="22" cy="20" rx="19" ry="9" transform="rotate(-38 22 20)"/><ellipse cx="22" cy="20" rx="19" ry="9" transform="rotate(38 22 20)"/></g><circle cx="35" cy="8" r="3.6" fill="currentColor"/></svg>
         <button id="tab-orbit" class="nav-tab active" type="button">Orbit Pixels</button>
         <button id="tab-sim" class="nav-tab" type="button">Simulator</button>
+      </div>
+      <div class="prop-switch nav-prop-switch" role="group" aria-label="Satellite propulsion mode">
+        <button type="button" class="prop-opt active" data-prop-mode="thruster" title="NASA NEXT-C ion thruster (235 mN, 4155 s Isp)">Thruster</button>
+        <button type="button" class="prop-opt" data-prop-mode="solar_sail" title="NASA ACS3 solar sail (80 m², 16 kg, 0.045 mm/s² @ 1 AU)">Solar Sail</button>
       </div>
       <div id="sim-toolbar" class="sim-toolbar hidden">
         <label class="btn-small sim-file-btn" title="Load a local standalone HTML simulator">
@@ -35,10 +37,15 @@
       </div>
       <nav class="links" aria-label="Page">
         <button type="button" data-open="sequence">Sequence</button>
-        <button type="button" data-open="about">About</button>
-        <a href="https://arxiv.org/abs/1606.01744" target="_blank" rel="noopener">Kepler data</a>
+        <button type="button" data-open="demos">Cache</button>
+        <button type="button" data-open="about">Physics</button>
       </nav>
-      <button type="button" class="cta" data-open="sequence">Open sequence</button>
+      <div class="nav-right">
+        <select id="quick-demo-select" class="quick-demo hidden" aria-label="Load cached demo instantly" title="Instant load cached demo">
+          <option value="">Cached demos…</option>
+        </select>
+        <button type="button" class="cta" data-open="sequence">Open sequence</button>
+      </div>
     </nav>
   </div>
 
@@ -73,21 +80,21 @@
               <canvas id="inset-canvas" width="96" height="96"></canvas>
               <div id="hud-3d-metrics" class="mono"></div>
             </div>
-            <a class="small timing-source" target="_blank" rel="noopener">Kepler timing measurements · Holczer et al., Table 5</a>
+            <a class="small timing-source" target="_blank" rel="noopener">NASA Exoplanet Archive · ACS3 &amp; NEXT-C Reference</a>
             <div class="hud-3d-hint">Drag to orbit · Scroll to zoom · Click or Esc to return</div>
           </div>
 
           <div id="loading-overlay" class="hidden">
             <div class="spinner"></div>
-            <div id="loading-text">Solving planetary orbits…</div>
+            <div id="loading-text">Solving satellite propulsion trajectories…</div>
           </div>
         </div>
 
         <!-- the caption, printed across the cuts -->
         <div id="evolution-hud" aria-live="polite">
-          <div class="eyebrow">Out of sync · same planets, new possibilities</div>
+          <div class="eyebrow" id="evolution-eyebrow">Out of sync · fixed planets · manoeuvring observation satellites</div>
           <h2 id="evolution-status">A universe in sync</h2>
-          <div id="evolution-detail">Initial orbital periods encode the first image.</div>
+          <div id="evolution-detail">Initial observation satellite orbits encode the first image.</div>
           <div id="evolution-time" class="mono"></div>
           <div class="epoch-track"><div id="epoch-progress"></div></div>
         </div>
@@ -98,20 +105,19 @@
 
         <div class="lay" id="lay-b">
         <aside id="ledger" class="rail">
-          <h3>Optimisation &amp; physics</h3>
-          <div id="stats-grid" class="stats-grid mono"><div class="muted">Generate a sequence to see stats.</div></div>
+          <h3>Propulsion &amp; physics</h3>
+          <div id="stats-grid" class="stats-grid mono"><div class="muted">Generate or load a cached sequence to see telemetry.</div></div>
         </aside>
         </div>
         <div class="lay" id="lay-c">
         <aside id="inspector" class="rail">
           <h3>Pixel inspector <span id="insp-coord" class="mono muted">—</span></h3>
           <canvas id="delta-chart" width="290" height="120"></canvas>
-          <p class="small muted">Angular velocity change from birth (%) · vertical markers show image formation</p>
+          <p class="small muted" id="chart-caption">Satellite / apparent angular velocity change (%) · markers show image formation</p>
           <div id="planet-table"></div>
           <div id="insp-readout" class="mono small muted">Hover any pixel in Image View.</div>
-          <a class="small timing-source" target="_blank" rel="noopener">Kepler timing measurements · Holczer et al., Table 5</a>
+          <a class="small timing-source" target="_blank" rel="noopener">NASA Exoplanet Archive · ACS3 &amp; NEXT-C Reference</a>
         </aside>
-
         </div>
         <div class="lay" id="lay-d">
         <!-- transport + ruler -->
@@ -142,19 +148,44 @@
       </main>
   </div>
 
-  <!-- the second view: sequence controls + about. It fades in once the glass has shattered. -->
+  <!-- the second view: sequence controls + saved demos cache + physics note -->
   <aside id="side-panel">
     <div class="cols">
       <section class="card" id="card-create">
         <h2>Your image sequence</h2>
-        <p class="lead">Start in sync. Let time reveal colourful images via Doppler-shifted Planckian stars and perspective eclipses.</p>
+        <p class="lead">Real NASA planetary orbits stay fixed. Observation satellites manoeuvre via ion thrusters or solar sails to shift apparent eclipse phases.</p>
         <label class="upload-box">
           <input id="files-input" type="file" accept="image/png,.png,video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.gif" multiple />
           <span class="upload-label">Add PNG images or local video</span>
-          <span class="upload-meta">2, 3, 4+ PNGs or a local video · accelerates to 30/60 fps</span>
+          <span class="upload-meta">2, 3, 4+ PNGs or a local video · auto-cached as binary bundle</span>
         </label>
         <div id="image-list"></div>
         <div id="upload-error" class="error-text hidden"></div>
+
+        <div class="form-row">
+          <label><span>Satellite propulsion</span><strong id="prop-mode-label" class="mono">Thruster (NEXT-C)</strong></label>
+          <div class="prop-switch panel-prop-switch" role="group" aria-label="Satellite propulsion mechanism">
+            <button type="button" class="prop-opt active" data-prop-mode="thruster">Thruster ←</button>
+            <button type="button" class="prop-opt" data-prop-mode="solar_sail">→ Solar Sail</button>
+          </div>
+        </div>
+
+        <details class="adv-settings" id="adv-propulsion">
+          <summary>Advanced spacecraft settings</summary>
+          <div id="adv-thruster-fields" class="adv-grid">
+            <label>Max thrust (N)<input id="thruster-max-n" type="number" min="0" step="0.005" value="0.235" /></label>
+            <label>Specific impulse (s)<input id="thruster-isp" type="number" min="100" step="50" value="4155" /></label>
+            <label>Avail. power (kW)<input id="thruster-power" type="number" min="0" step="0.1" value="7.33" /></label>
+            <label>Dry mass (kg)<input id="thruster-dry-mass" type="number" min="10" step="10" value="550" /></label>
+            <label>Xenon prop. (kg)<input id="thruster-prop-mass" type="number" min="0" step="5" value="60" /></label>
+          </div>
+          <div id="adv-sail-fields" class="adv-grid hidden">
+            <label>Sail area (m²)<input id="sail-area" type="number" min="1" step="5" value="80" /></label>
+            <label>Total mass (kg)<input id="sail-mass" type="number" min="1" step="1" value="16" /></label>
+            <label>Turn rate (°/s)<input id="sail-turn-rate" type="number" min="0" step="0.1" value="0.5" /></label>
+          </div>
+          <p class="adv-note">Defaults: NASA NEXT-C Table 1 max point (0.235 N, 4155 s, 7.33 kW) on a hypothetical DART-scale bus (550 kg dry + 60 kg Xe), or NASA ACS3 solar sail (80 m², 16 kg, 0.045 mm/s² @ 1 AU).</p>
+        </details>
 
         <div class="form-row"><label for="res-slider"><span>Resolution</span><strong id="res-val" class="mono">128</strong></label><input id="res-slider" type="range" min="16" max="512" step="16" value="128" /></div>
         <div class="form-row"><label for="timelapse-slider"><span>Time-lapse <em>· × real time</em></span><strong id="timelapse-val" class="mono">80×</strong></label><input id="timelapse-slider" type="range" min="1.3" max="3.2" step="0.001" value="1.903" /></div>
@@ -172,12 +203,22 @@
         <div class="form-row inline"><label for="demo-count">Demo images</label><input id="demo-count" type="number" min="1" value="2" /><button id="btn-demo" class="btn-secondary">Play demo</button></div>
       </section>
 
-      <section class="card model-note" id="card-about">
-        <h2>A hypothetical future</h2>
-        <p>NASA orbital periods guide the first reveal. For later images, the spread in transit times measured by Kepler sets a limit on each planet’s effective frequency change. The inspector identifies the observed planet used for that limit.</p>
-        <p>The simulation assumes offsets within these bounds can persist over a much longer epoch than Kepler observed. The solver chooses a path and a shared elapsed time for each reveal. These paths are hypothetical.</p>
-        <p>Each star’s hue is shifted along a broadened Planckian locus via the relativistic Doppler effect while perspective eclipses control brightness. Click any pixel to inspect its relative speed and all real sibling planets and exomoons in 3D System View.</p>
-      </section>
+      <div class="right-stack">
+        <section class="card" id="card-demos">
+          <h2>Saved demos &amp; instant cache</h2>
+          <p class="lead">Every solved sequence &amp; judge Simulator capture is stored in <code>demos/</code> as a compact binary bundle for instant (&lt; 0.5 s) presentation playback.</p>
+          <div id="saved-demos-list" class="saved-demos-list">
+            <div class="muted small">No cached demos yet. Generate a sequence or run <code>uv run project prebuild</code>.</div>
+          </div>
+        </section>
+
+        <section class="card model-note" id="card-about">
+          <h2>Physically constrained satellites</h2>
+          <p><strong>Fixed planetary orbits:</strong> Every pixel observes a real host star &amp; exoplanet from the NASA Exoplanet Archive (<code>pscomppars</code>). Real planetary orbital periods <em>P</em> remain strictly unchanged (<em>ω<sub>p</sub> = 2π/P</em>).</p>
+          <p><strong>Satellite observation model:</strong> An observation satellite orbits each host star in a coplanar near-circular outer orbit (<em>r<sub>s</sub> &gt; 1.45 a<sub>p</sub></em>, <em>ω<sub>s</sub> = √(μ/r<sub>s</sub>³)</em>), yielding apparent eclipse frequency <em>ω<sub>app</sub> = ω<sub>p</sub> − ω<sub>s</sub></em> and relative phase <em>θ<sub>rel</sub> = θ<sub>p</sub> − θ<sub>s</sub></em>. Perspective eclipse depths and Doppler star hues remain visual abstractions.</p>
+          <p><strong>Two propulsion benchmarks:</strong> <em>Thruster</em> models NASA’s NEXT-C ion engine (235 mN, 4,155 s I<sub>sp</sub>, 7.33 kW, variable-mass Tsiolkovsky evolution) on a hypothetical DART-scale spacecraft (610 kg launch / 60 kg xenon). <em>Solar Sail</em> models NASA’s ACS3 reference (80 m², 16 kg, 0.045 mm/s² @ 1 AU, 0.5°/s slew). The astronomical timelapse emerges directly from these capabilities.</p>
+        </section>
+      </div>
     </div>
     <!-- kept only because app.js looks these up; the second view replaces the old sidebar -->
     <button id="btn-toggle-panel" class="hidden" tabindex="-1" aria-hidden="true"></button>

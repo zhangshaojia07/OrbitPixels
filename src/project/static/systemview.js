@@ -416,6 +416,7 @@ export class SystemView3D {
     this.coronaMat.uniforms.uSeed.value = seed;
 
     this._clearDynamic();
+    this.satellite = null;
 
     const planets = starInfo?.planets || [
       { name: 'Primary', a: aRs, rp: rpRs, per: 0, rade: 0, teq: 800, ptype: Math.round(data.meta[o4 + 1]), omega, sib_phi: phi },
@@ -475,6 +476,64 @@ export class SystemView3D {
       this.exomoon = null;
     }
 
+    // Observation satellite (Solar Sail or Ion Thruster) in 3D view
+    if (data.propulsionMode === 'solar_sail' || data.propulsionMode === 'thruster') {
+      const satOrbitR = Math.max(aRs * 1.48, maxA * 1.15);
+      const satRing = makeOrbitRing(satOrbitR, data.propulsionMode === 'solar_sail' ? 0xfbbf24 : 0x38bdf8, 0.42);
+      this.dynamicGroup.add(satRing);
+
+      const satGroup = new THREE.Group();
+      const satScale = Math.max(0.22, Math.min(0.65, aRs * 0.05));
+      const busMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0 });
+      const bus = new THREE.Mesh(new THREE.BoxGeometry(satScale * 0.5, satScale * 0.35, satScale * 0.5), busMat);
+      satGroup.add(bus);
+
+      let sailMesh = null;
+      let plumeMesh = null;
+      if (data.propulsionMode === 'solar_sail') {
+        // ACS3 reflective square composite solar sail diamond
+        const sailGeo = new THREE.PlaneGeometry(satScale * 3.4, satScale * 3.4);
+        const sailMat = new THREE.MeshBasicMaterial({
+          color: 0xfde68a,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0,
+        });
+        sailMesh = new THREE.Mesh(sailGeo, sailMat);
+        sailMesh.rotation.z = Math.PI / 4;
+        satGroup.add(sailMesh);
+      } else {
+        // NEXT-C ion thruster spacecraft: solar arrays + glowing cyan xenon plume
+        const panelMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6, side: THREE.DoubleSide, transparent: true, opacity: 0 });
+        const panel = new THREE.Mesh(new THREE.PlaneGeometry(satScale * 3.2, satScale * 0.55), panelMat);
+        panel.rotation.x = Math.PI / 2;
+        satGroup.add(panel);
+
+        const plumeGeo = new THREE.ConeGeometry(satScale * 0.28, satScale * 1.8, 12);
+        plumeGeo.rotateZ(Math.PI / 2);
+        const plumeMat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        plumeMesh = new THREE.Mesh(plumeGeo, plumeMat);
+        plumeMesh.position.x = -satScale * 1.1;
+        satGroup.add(plumeMesh);
+      }
+      this.dynamicGroup.add(satGroup);
+      this.satellite = {
+        group: satGroup,
+        ring: satRing,
+        baseRadius: satOrbitR,
+        sailMesh,
+        plumeMesh,
+        mode: data.propulsionMode,
+      };
+      if (satOrbitR > maxA) maxA = satOrbitR;
+    }
+
     this.maxOrbit = maxA;
     this.controls.minDistance = Math.max(1.5, rpRs * 2.5);
     this.controls.maxDistance = Math.max(60, maxA * 6.0);
@@ -501,13 +560,16 @@ export class SystemView3D {
 
     const moonStr = p.ptype >= 2 ? ' + illustrative exomoon' : '';
 
+    const massStr = s.st_mass != null ? `${s.st_mass.toFixed(2)} M☉` : '—';
+    const lumStr = s.lum_lsun != null ? `${s.lum_lsun.toPrecision(3)} L☉ (${s.lum_src === 'reported' ? 'NASA' : 'SB-derived'})` : '—';
+
     this.metricsEl.innerHTML = `
       <div style="color:#4cc9f0;font-weight:600">${p.name} (${typeNames[p.ptype] || 'Planet'}${moonStr})</div>
-      <div>Star: ${s.teff} K · ${s.st_rad} R☉ · ${distStr}</div>
+      <div>Star: ${s.teff} K · ${s.st_rad} R☉ · ${massStr} · ${lumStr}</div>
       <div id="hud-doppler" style="color:#ffd166;font-weight:600"></div>
-      <div style="color:#a7f3d0">${s.src}</div>
+      <div style="color:#a7f3d0">${s.src} · ${distStr}</div>
       <div>Size: ${p.rade} R⊕ · R_p/R★ = ${p.rp.toFixed(4)}</div>
-      <div>Orbit: P = ${p.per.toFixed(2)} d · a = ${p.a.toFixed(2)} R★</div>
+      <div>Orbit (fixed): P = ${p.per.toFixed(2)} d · a = ${p.a.toFixed(2)} R★</div>
       ${sibLine}
       <div id="hud-live-alpha" style="color:#ffe600"></div>
     `;
@@ -612,6 +674,29 @@ export class SystemView3D {
       );
     }
 
+    if (this.satellite && state.omegaSatSi != null) {
+      const sat = this.satellite;
+      // Satellite orbits along the observation line-of-sight (+Z in the co-rotating relative frame,
+      // gently showing radial migration ratio r_sat / r_sat_init when tilted in 3D).
+      const rScale = state.rSatInitAu > 0 ? Math.max(0.7, Math.min(1.5, state.rSatAu / state.rSatInitAu)) : 1.0;
+      const rVis = sat.baseRadius * rScale;
+      const satTh = (state.omegaSatSi * state.years * 365.25 * 86400) % TAU;
+      sat.group.position.set(rVis * Math.sin(satTh), 0, rVis * Math.cos(satTh));
+      sat.group.rotation.y = satTh + (sat.mode === 'solar_sail' ? ((state.sailAngleDeg || 0) * Math.PI) / 180 : 0);
+      sat.ring.scale.setScalar(rScale);
+      sat.ring.material.opacity = 0.42 * this.show3dFactor;
+      sat.group.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        if (obj === sat.plumeMesh) {
+          obj.material.opacity = (state.activeBurn ? 0.85 : 0.15) * this.show3dFactor;
+        } else if (obj === sat.sailMesh) {
+          obj.material.opacity = 0.82 * this.show3dFactor;
+        } else {
+          obj.material.opacity = 0.95 * this.show3dFactor;
+        }
+      });
+    }
+
     if (this.controls.enabled) {
       this.controls.update();
     }
@@ -625,8 +710,12 @@ export class SystemView3D {
     }
     const liveEl = document.getElementById('hud-live-alpha');
     if (liveEl) {
-      const initial=this.data.epochs[0].omega[this.index];
-      liveEl.textContent = `P birth/current: ${(TAU/initial*365.25).toFixed(4)} / ${(TAU/st.omega*365.25).toFixed(4)} d · ω ${initial.toFixed(3)} → ${st.omega.toFixed(3)} rad/yr · Δω ${((st.omega/initial-1)*100).toFixed(5)}% · a ${this.data.physicalRadius[this.index].toFixed(5)} → ${st.physicalRadius.toFixed(5)} R★ · θ ${st.theta.toFixed(4)} · ${st.years.toFixed(2)} yr elapsed\n${timingReadout(this.data,st,this.index)}`;
+      if (st.omegaSatSi != null) {
+        liveEl.textContent = `θ_rel ${st.theta.toFixed(4)} rad · ${st.years.toFixed(2)} yr elapsed\n${timingReadout(this.data, st, this.index)}`;
+      } else {
+        const initial = this.data.epochs[0].omega[this.index];
+        liveEl.textContent = `P birth/current: ${(TAU / initial * 365.25).toFixed(4)} / ${(TAU / st.omega * 365.25).toFixed(4)} d · ω ${initial.toFixed(3)} → ${st.omega.toFixed(3)} rad/yr · Δω ${((st.omega / initial - 1) * 100).toFixed(5)}% · a ${this.data.physicalRadius[this.index].toFixed(5)} → ${st.physicalRadius.toFixed(5)} R★ · θ ${st.theta.toFixed(4)} · ${st.years.toFixed(2)} yr elapsed\n${timingReadout(this.data, st, this.index)}`;
+      }
     }
     this._renderInset(t);
   }

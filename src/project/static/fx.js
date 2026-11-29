@@ -43,7 +43,8 @@ sizeLayer(); addEventListener("resize", sizeLayer);
 
 const openSecond = (focus) => {
   side.classList.remove("off"); side.classList.add("on"); back.style.display = "block";
-  if (focus === "about") setTimeout(() => $("#card-about").scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+  if (focus === "about") setTimeout(() => $("#card-about")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+  if (focus === "demos") setTimeout(() => $("#card-demos")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
 };
 const closeSecond = () => { side.classList.add("off"); side.classList.remove("on"); back.style.display = "none"; };
 
@@ -136,6 +137,7 @@ if (reduce || !hasGL) {
   back.addEventListener("click", reassemble);
   addEventListener("keydown", (e) => { if (e.key === "Escape" && side.classList.contains("on")) reassemble(); });
   ["#btn-solve", "#btn-demo"].forEach((s) => { const b = $(s); if (b) b.addEventListener("click", () => setTimeout(reassemble, 350)); });
+  addEventListener("orbit:close-panel", () => { if (side.classList.contains("on")) reassemble(); });
 }
 
 /* ---------- BlurText: headline words blur in ---------- */

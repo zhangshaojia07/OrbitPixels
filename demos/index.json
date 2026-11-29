@@ -1,0 +1,159 @@
+[
+  {
+    "id": "9212c0e62f858746d903",
+    "name": "orbit-studio-render",
+    "source_kind": "simulator",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/demos/inputs/orbit-studio-render_fc96f11745.webm"
+    ],
+    "res": 128,
+    "image_count": 341,
+    "duration": 69.77,
+    "total_years": 23105.7225,
+    "propulsion_mode": "solar_sail",
+    "video_fps": 30.0,
+    "solve_seconds": 45.06,
+    "size_mb": 73.15,
+    "created_at": "2026-11-29T13:43:13+00:00"
+  },
+  {
+    "id": "4a259d9e2f3c982efec9",
+    "name": "orbit-studio-render_20261129_040104",
+    "source_kind": "simulator",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/captures/orbit-studio-render_20261129_040104.webm"
+    ],
+    "res": 128,
+    "image_count": 387,
+    "duration": 71.3,
+    "total_years": 34784.547,
+    "propulsion_mode": "solar_sail",
+    "video_fps": 30.0,
+    "solve_seconds": 48.79,
+    "size_mb": 82.58,
+    "created_at": "2026-11-29T13:40:34+00:00"
+  },
+  {
+    "id": "e1f71397a16984651842",
+    "name": "orbit-studio-render_20261129_040104",
+    "source_kind": "simulator",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/captures/orbit-studio-render_20261129_040104.webm"
+    ],
+    "res": 128,
+    "image_count": 387,
+    "duration": 71.3,
+    "total_years": 2331631.5153,
+    "propulsion_mode": "thruster",
+    "video_fps": 30.0,
+    "solve_seconds": 52.3,
+    "size_mb": 82.75,
+    "created_at": "2026-11-29T13:39:43+00:00"
+  },
+  {
+    "id": "6ea0fa5625ec9fa874d0",
+    "name": "Default Video (output.mp4)",
+    "source_kind": "default_video",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/output.mp4"
+    ],
+    "res": 128,
+    "image_count": 213,
+    "duration": 65.5,
+    "total_years": 17654.2859,
+    "propulsion_mode": "solar_sail",
+    "video_fps": 30.0,
+    "solve_seconds": 19.08,
+    "size_mb": 46.91,
+    "created_at": "2026-11-29T13:38:49+00:00"
+  },
+  {
+    "id": "a817f6a021e3999c6865",
+    "name": "Demo Pair (2 images)",
+    "source_kind": "demo_pair",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/img1.png",
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/img2.png"
+    ],
+    "res": 512,
+    "image_count": 2,
+    "duration": 42.5,
+    "total_years": 202.1924,
+    "propulsion_mode": "solar_sail",
+    "video_fps": 30.0,
+    "solve_seconds": 2.86,
+    "size_mb": 47.77,
+    "created_at": "2026-11-29T13:38:38+00:00"
+  },
+  {
+    "id": "362e0f54b67da8baaebe",
+    "name": "Demo Pair (2 images)",
+    "source_kind": "demo_pair",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/img1.png",
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/img2.png"
+    ],
+    "res": 512,
+    "image_count": 2,
+    "duration": 42.5,
+    "total_years": 25.8624,
+    "propulsion_mode": "thruster",
+    "video_fps": 30.0,
+    "solve_seconds": 3.37,
+    "size_mb": 47.77,
+    "created_at": "2026-11-29T13:38:35+00:00"
+  },
+  {
+    "id": "8d340d2ff44374108758",
+    "name": "Default Video (output.mp4)",
+    "source_kind": "default_video",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/output.mp4"
+    ],
+    "res": 128,
+    "image_count": 213,
+    "duration": 65.5,
+    "total_years": 639659.4944,
+    "propulsion_mode": "thruster",
+    "video_fps": 30.0,
+    "solve_seconds": 30.4,
+    "size_mb": 47.0,
+    "created_at": "2026-11-29T13:38:29+00:00"
+  },
+  {
+    "id": "813e50b82ef4237d3bd7",
+    "name": "Demo Pair (2 images)",
+    "source_kind": "demo_pair",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/img1.png",
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/img2.png"
+    ],
+    "res": 128,
+    "image_count": 2,
+    "duration": 42.5,
+    "total_years": 199.6569,
+    "propulsion_mode": "solar_sail",
+    "video_fps": 30.0,
+    "solve_seconds": 0.19,
+    "size_mb": 3.0,
+    "created_at": "2026-11-29T13:37:57+00:00"
+  },
+  {
+    "id": "bb3eb5dbde9fdda456a2",
+    "name": "Demo Pair (2 images)",
+    "source_kind": "demo_pair",
+    "input_files": [
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/img1.png",
+      "/home/shaojia/MyCambridge/26CamHack/project/src/project/data/img2.png"
+    ],
+    "res": 128,
+    "image_count": 2,
+    "duration": 42.5,
+    "total_years": 25.8462,
+    "propulsion_mode": "thruster",
+    "video_fps": 30.0,
+    "solve_seconds": 0.27,
+    "size_mb": 3.0,
+    "created_at": "2026-11-29T13:37:57+00:00"
+  }
+]

@@ -15,7 +15,7 @@ def test_port_preserves_catalog_assignments_and_epoch_continuity():
     images=[rng.random((3,3,3)) for _ in range(3)]
     images[0][0]=0
     images[1][0]=1
-    p=Params()
+    p=Params(propulsion_mode='kepler_ttv')
     cat=load_catalog()
     selected=catalog_solve(images[0],images[1],p,cat)
     result=solve(images,p,cat)
@@ -67,7 +67,7 @@ def test_measured_amplitudes_constrain_all_epochs(monkeypatch):
     from project import timing
     rng = np.random.default_rng(18)
     images = [rng.random((4, 4, 3)) for _ in range(3)]
-    real = solve(images, Params())
+    real = solve(images, Params(propulsion_mode='kepler_ttv'))
     # Change the measurements themselves, keeping the fractional fit uncertainty.
     fits = [row.copy() for row in timing.load_fits()]
     for f in fits:
@@ -76,7 +76,7 @@ def test_measured_amplitudes_constrain_all_epochs(monkeypatch):
         f['period_fraction'] = timing.fractional_period_amplitude(
             f['orbit_days'], f['modulation_days'], f['amplitude_min'], f['sigma_days'], f['sigma_min'])
     monkeypatch.setattr(timing, 'load_fits', lambda: fits)
-    smaller = solve(images, Params())
+    smaller = solve(images, Params(propulsion_mode='kepler_ttv'))
     np.testing.assert_array_equal(real.initial_omega, smaller.initial_omega)
     np.testing.assert_array_equal(real.star_idx, smaller.star_idx)
     np.testing.assert_allclose(smaller.period_fraction, real.period_fraction / 2)

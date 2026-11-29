@@ -86,7 +86,13 @@ def _make_u_table(eclipse_ratio: float):
     return grid, u
 
 
-def solve(img1_lin: np.ndarray, img2_lin: np.ndarray, params: Params, catalog: Catalog | None = None) -> Result:
+def solve(
+    img1_lin: np.ndarray,
+    img2_lin: np.ndarray,
+    params: Params,
+    catalog: Catalog | None = None,
+    require_propulsion: bool = False,
+) -> Result:
     """Solve real-star catalog assignment + starting phases for two greyscale-luminance images."""
     if img1_lin.shape != img2_lin.shape:
         raise ValueError("images must have the same shape")
@@ -100,9 +106,14 @@ def solve(img1_lin: np.ndarray, img2_lin: np.ndarray, params: Params, catalog: C
     # Filter out ultra-wide / very long-period systems so every pixel is a compact,
     # well-observed system whose planets visibly orbit
     compact = (cat.pl_a <= 150.0) & (cat.pl_per <= 500.0) & (cat.pl_rp >= 0.01)
+    if require_propulsion:
+        compact = compact & cat.pl_has_propulsion_data
     keep_idx = np.flatnonzero(compact)
     if len(keep_idx) < 500:
-        keep_idx = np.arange(len(cat.pl_star))
+        fallback = cat.pl_has_propulsion_data if require_propulsion else np.ones(len(cat.pl_star), dtype=bool)
+        keep_idx = np.flatnonzero(fallback)
+        if len(keep_idx) == 0:
+            keep_idx = np.arange(len(cat.pl_star))
 
     # Precompute real orbital periods + log-compressed visual orbits
     K = params.timelapse
@@ -147,6 +158,102 @@ def solve(img1_lin: np.ndarray, img2_lin: np.ndarray, params: Params, catalog: C
     b2 = a2_p >= 0.992
     p_type = np.where(b1 & b2, 2, np.where(b1 | b2, 1, 0))
     pix_order = np.lexsort((a1_p + a2_p, p_type))
+
+    # Fast vectorised path for high-resolution grids (e.g. 128x128, 256x256, 512x512)
+    # where H * W > 8192 and star reuse across the grid is unavoidable.
+    if H * W > 8192:
+        N = H * W
+        u1_all = np.interp(a1_p, u_grid, u_vals)
+        u2_all = np.interp(a2_p, u_grid, u_vals)
+        tr_diff = np.abs(u2_all - u1_all)
+        tr_sum = u1_all + u2_all
+
+        # Pick nearest candidate by rho for constrained pixels, deterministic spread for bright pixels
+        pos_d = np.clip(np.searchsorted(c_rho, tr_diff), 0, n_cand - 1)
+        pos_s = np.clip(np.searchsorted(c_rho, tr_sum), 0, n_cand - 1)
+        err_d = np.abs(c_rho[pos_d] - tr_diff)
+        err_s = np.abs(c_rho[pos_s] - tr_sum)
+        chosen_all = np.where(err_d <= err_s, pos_d, pos_s)
+
+        # For pt == 1 (one bright), pick fast candidate with c_rho > min_rho spread across stars
+        mask1 = p_type == 1
+        if np.any(mask1):
+            u_dark = np.where(~b1[mask1], u1_all[mask1], u2_all[mask1])
+            min_rho1 = np.maximum(0.08, 1.02 - u_dark)
+            hi1 = np.clip(np.searchsorted(c_rho, min_rho1), 0, n_cand - 1)
+            span1 = np.maximum(1, n_cand - hi1)
+            idx1 = np.flatnonzero(mask1)
+            chosen_all[mask1] = hi1 + ((pr[idx1] * 31 + pc[idx1] * 17) % span1)
+
+        # For pt == 2 (both bright), spread evenly across all unique candidates
+        mask2 = p_type == 2
+        if np.any(mask2):
+            idx2 = np.flatnonzero(mask2)
+            chosen_all[mask2] = (idx2 * 2654435761) % n_cand
+
+        # Ensure every unique compact star appears at least once on the grid (stride jitter)
+        _, first_unique_cand = np.unique(c_star, return_index=True)
+        n_uniq = len(first_unique_cand)
+        if n_uniq > 0:
+            # Spread unused unique stars onto a low-impact subset or deterministic jitter
+            used_mask = np.zeros(cat.n_stars, dtype=bool)
+            used_mask[c_star[chosen_all]] = True
+            missing_cands = first_unique_cand[~used_mask[c_star[first_unique_cand]]]
+            if len(missing_cands) > 0:
+                # Place missing stars by perturbing duplicate-star pixels slightly within c_rho
+                rng_u = np.random.default_rng(12345)
+                order_m = rng_u.permutation(len(missing_cands))
+                # Pick evenly spaced pixel slots across the grid
+                slots = np.linspace(0, N - 1, len(missing_cands), dtype=np.intp)
+                chosen_all[slots] = missing_cands[order_m]
+
+        star_idx = c_star[chosen_all].reshape(H, W).astype(np.int32)
+        planet_local = c_loc[chosen_all].reshape(H, W).astype(np.int32)
+        omega_out = c_om[chosen_all].reshape(H, W)
+        a_out = c_a[chosen_all].reshape(H, W)
+        rp_out = c_rp[chosen_all].reshape(H, W)
+        dth_out = c_dth[chosen_all].reshape(H, W)
+
+        # Vectorised starting phases
+        th1_v = eclipse_invert(alpha1, a_out, rp_out, params.eclipse_ratio, iters=22)
+        pred_p = eclipse_transmission(th1_v + dth_out, a_out, rp_out, params.eclipse_ratio)
+        pred_m = eclipse_transmission(-th1_v + dth_out, a_out, rp_out, params.eclipse_ratio)
+        th1_s = np.where(np.abs(pred_p - alpha2) <= np.abs(pred_m - alpha2), th1_v, -th1_v)
+        phi_out = wrap(th1_s - omega_out * params.t1)
+
+        t_mid = 0.5 * (params.t1 + params.t2)
+        b1_2d = alpha1 >= 0.992
+        b2_2d = alpha2 >= 0.992
+        both_bright = b1_2d & b2_2d
+        phi_out = np.where(both_bright, wrap(np.pi - omega_out * t_mid), phi_out)
+        only1_bright = b1_2d & (~b2_2d)
+        if np.any(only1_bright):
+            th2_v = eclipse_invert(alpha2[only1_bright], a_out[only1_bright], rp_out[only1_bright], params.eclipse_ratio, iters=22)
+            th2_s = np.where(dth_out[only1_bright] >= 0, -th2_v, th2_v)
+            phi_out[only1_bright] = wrap(th2_s - omega_out[only1_bright] * params.t2)
+
+        th1_act = phi_out + omega_out * params.t1
+        th2_act = phi_out + omega_out * params.t2
+        alpha1_act = eclipse_transmission(th1_act, a_out, rp_out, params.eclipse_ratio)
+        alpha2_act = eclipse_transmission(th2_act, a_out, rp_out, params.eclipse_ratio)
+        z_cam, _ = eclipse_camera(a_out, rp_out, params.eclipse_ratio)
+        return Result(
+            params=params,
+            shape=(H, W),
+            star_idx=star_idx,
+            planet_local=planet_local,
+            star_rgb=all_star_rgb[star_idx],
+            phi=phi_out,
+            omega=omega_out,
+            a_rs=a_out,
+            rp_rs=rp_out,
+            z_cam=z_cam,
+            alpha1_target=alpha1,
+            alpha2_target=alpha2,
+            alpha1_actual=alpha1_act,
+            alpha2_actual=alpha2_act,
+            unique_stars=int(len(np.unique(star_idx))),
+        )
 
     active = np.arange(n_cand, dtype=np.int32)
     active_rho = c_rho.copy()

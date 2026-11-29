@@ -13,3 +13,7 @@ wheels/
 .pytest_cache/
 .DS_Store
 *.gif
+demos/cache/*.orbitbin
+demos/cache/*.tmp
+demos/renders/*.mp4
+demos/renders/*.webm
