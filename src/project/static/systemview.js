@@ -10,7 +10,7 @@
 
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { planetState, evolvedState, clockAt, timingReadout, TAU } from './kinematics.js';
+import { evolvedState, clockAt, timingReadout, TAU } from './kinematics.js';
 
 const ORBIT_FOV = 42.0;
 

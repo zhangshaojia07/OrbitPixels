@@ -5,7 +5,7 @@
  * - Live NASA star metadata cache & transit light-curve inspector
  */
 
-import { planetState, evolvedState, clockAt, decodeResponse, timingReadout, TAU } from './kinematics.js';
+import { evolvedState, clockAt, decodeResponse, timingReadout, TAU } from './kinematics.js';
 import { Player } from './player.js';
 import { ImageView } from './imageview.js';
 import { SystemView3D } from './systemview.js';

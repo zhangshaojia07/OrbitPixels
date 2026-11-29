@@ -7,7 +7,7 @@ Only its old phase-offset solution is replaced by synchronised birth periods.
 import time
 import numpy as np
 from .catalog import load_catalog
-from .catalog_solver import DAY_SEC, TWO_PI, wrap, to_luminance, solve as solve_catalog_pair
+from .catalog_solver import DAY_SEC, TWO_PI, to_luminance, solve as solve_catalog_pair
 from .evolution import Result as EvolutionResult, solve_evolution
 from .optics import eclipse_invert, eclipse_transmission, eclipse_camera
 from .scene import Params

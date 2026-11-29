@@ -2,26 +2,18 @@
 
 Each pixel shows a star, an encoding planet and any known siblings drawn from the bundled NASA catalogue. All planets begin at the same angle. Slightly different eclipse phases reveal the luminance of each uploaded PNG. Kepler transit timing measurements constrain how the encoding planets can drift during subsequent reveals.
 
-## Run on macOS
+## Quick Start
 
-From this checkout, with Python 3.12 installed, run:
-
-```sh
-cd /Users/hercules/Projects/orbit-pixels
-test -x .venv/bin/python || python3.12 -m venv .venv
-source .venv/bin/activate
-command -v uv >/dev/null || python -m pip install uv
-uv sync --active --locked --inexact --python "$VIRTUAL_ENV/bin/python"
-project serve --host 127.0.0.1 --port 8001 --res 32
-```
-
-Keep that terminal open. Open [Orbit Pixels in Safari](http://127.0.0.1:8001/) or run this in a second terminal:
+Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/). From the repository root:
 
 ```sh
-open -a Safari http://127.0.0.1:8001/
+uv sync
+uv run project serve --host 127.0.0.1 --port 8001 --res 32
 ```
 
-The first installation may need internet access. The catalogue, timing fits, demo images and Three.js assets are bundled. On future starts, activate the same environment and run the final server command. If Safari cannot connect, check that the terminal reports Uvicorn running on the same address. A live backend responds to `curl -fsS http://127.0.0.1:8001/api/config` with catalogue counts.
+Then open [http://127.0.0.1:8001/](http://127.0.0.1:8001/) in your browser.
+
+The first installation may need internet access to install Python packages. The NASA catalogue, Kepler timing fits, demo images, and Three.js assets are all bundled offline. A live backend responds to `curl -fsS http://127.0.0.1:8001/api/config` with catalogue counts.
 
 Change **Resolution** to regenerate the sequence. An empty upload list uses the two bundled demo images. To use your own, choose **Add PNG images**, arrange the list and click **Generate**. Use the numbered thumbnails to seek to formations. Hover over a pixel for its timing source and frequency graph. Click a pixel to enter its real system, use **Tilt 3D** to orbit, and press **Esc** to return. Reveal, fast-forward and hold durations are in screen seconds. The hold pauses the shared physical clock.
 

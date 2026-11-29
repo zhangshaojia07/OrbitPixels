@@ -16,30 +16,12 @@ from .timing import SOURCE, load_fits
 from .images import load_pair, load_images
 from .optics import visual_orbit
 from .scene import Params, linear_to_srgb, srgb_to_linear
-from .solver import DAY_SEC, TWO_PI, Result, solve, wrap
+from .solver import DAY_SEC, TWO_PI, Result, solve
 
 STATIC_DIR = Path(__file__).parent / "static"
 DATA_DIR = Path(__file__).parent / "data"
 DEFAULT_IMG1 = DATA_DIR / "img1.png"
 DEFAULT_IMG2 = DATA_DIR / "img2.png"
-
-
-def _sibling_phase(omega_s: float, per_days: float, t1: float, t2: float, seed: int) -> float:
-    """Place fast sibling planets (P <= 20 d) so they make a brief, visible
-    1-3 s transit during 0..30 s (away from t1=5s and t2=20s). Place slow
-    siblings safely to the side (theta ~ +-1.4 rad) so they never black out
-    the pixel for the whole animation."""
-    h = ((seed * 2654435761) & 0xFFFF) / 65536.0
-    if per_days > 20.0:
-        side = 1.35 if h < 0.5 else -1.35
-        return float(wrap(side + (h - 0.5) * 0.4 - omega_s * 0.5 * (t1 + t2)))
-    if h < 0.25:
-        t_cross = 1.5 + (h / 0.25) * 2.0
-    elif h < 0.75:
-        t_cross = 8.5 + ((h - 0.25) / 0.50) * 8.0
-    else:
-        t_cross = 23.0 + ((h - 0.75) / 0.25) * 5.0
-    return float(wrap(0.0 - omega_s * t_cross))
 
 
 def _sibling_visual(sa_real: float, srp_real: float, z_cam: float) -> tuple[float, float]:

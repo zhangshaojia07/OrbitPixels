@@ -6,11 +6,12 @@
 
 ## Quick Commands
 ```bash
-uv sync                                        # install deps (.venv, Python >= 3.13)
-uv run project serve                           # start web app (default: --res 128 --timelapse 80)
+uv sync                                        # install deps (.venv, Python >= 3.12)
+uv run project serve                           # start web app (default: --port 8001 --res 128 --timelapse 80)
 uv run project serve --timelapse 80 --res 128  # explicit flags
 uv run pytest -q                               # Python unit tests (must stay green)
 node tests/js/kinematics.test.mjs              # verifies static/kinematics.js == Python optics (1e-9)
+node tests/js/evolution.test.mjs               # verifies ported epoch/clock parity
 for f in src/project/static/*.js; do node --check "$f"; done
 uv run project solve a.png b.png --timelapse 80 --res 128 --gif out.gif
 uv run project fetch-catalog                   # refresh NASA Exoplanet Archive (requires network)
