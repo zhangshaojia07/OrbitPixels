@@ -1,0 +1,15 @@
+/* Wake slider: a vanilla port of the "WakeSlider" from React Bits (MIT + Commons Clause), restyled for Orbit Pixels.
+   Bars light up to the value; moving fast lifts the bars around the head like a wake. */
+:root{--wk-fill:#e9ecf8;--wk-track:rgba(255,255,255,.15);--wk-crest:#b3a6ff;--wk-h:28px;--wk-gap:3px;--wk-rest:.34}
+.wake{position:relative;display:flex;align-items:center;width:100%;height:var(--wk-h);color:inherit}
+.wake[aria-disabled="true"]{opacity:.45;pointer-events:none}
+.wake-track{position:relative;display:flex;flex:1 1 auto;align-items:center;gap:var(--wk-gap);height:100%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+@media (hover:hover) and (pointer:fine){.wake-track{cursor:grab}.wake-track:active{cursor:grabbing}}
+.wake-bar{position:relative;flex:1 1 0;min-width:0;height:100%;border-radius:999px;background:var(--wk-track);transform:scaleY(var(--wk-rest));transform-origin:50% 50%;transition:background-color .12s ease}
+.wake-bar[data-on="true"]{background:var(--wk-fill)}
+.wake[data-instant="true"] .wake-bar{transition-duration:0ms}
+.wake-crest{position:absolute;inset:0;border-radius:inherit;background:var(--wk-crest);opacity:0}
+.wake-handle{position:absolute;inset:0;margin:0;padding:0;border:0;border-radius:10px;background:transparent;outline:none;cursor:inherit;touch-action:none}
+.wake-handle:focus-visible{outline:1px solid var(--wk-crest);outline-offset:3px}
+.wake-native{position:absolute!important;width:1px!important;height:1px!important;margin:0!important;padding:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden}
+@media (prefers-reduced-motion:reduce){.wake-bar{transform:scaleY(var(--wk-rest))!important}}

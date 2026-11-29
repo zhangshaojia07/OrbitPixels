@@ -4,186 +4,189 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Orbit Pixels — Out of Sync</title>
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
+  <link rel="stylesheet" href="fonts.css" />
+  <link rel="stylesheet" href="slider.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <nav id="top-nav-bar" aria-label="Workspace switcher">
-    <div class="nav-tabs">
-      <button id="tab-orbit" class="nav-tab active" type="button">Orbit Pixels</button>
-      <button id="tab-sim" class="nav-tab" type="button">Simulator</button>
-    </div>
-    <div id="sim-toolbar" class="sim-toolbar hidden">
-      <label class="btn-small sim-file-btn" title="Load a local standalone HTML simulator">
-        Load HTML…
-        <input id="sim-file-input" type="file" accept=".html,.htm,text/html" hidden />
-      </label>
-      <button id="btn-sim-reload" class="btn-small" type="button" title="Reload simulator">↻ Reload</button>
-      <button id="btn-sim-record" class="btn-primary sim-record-btn" type="button">▶ Render &amp; Illustrate in Orbit Pixels</button>
-      <span id="sim-record-status" class="mono small muted"></span>
-      <a id="btn-sim-download" class="btn-small hidden" download="simulator_capture.webm">⬇ Save WebM</a>
-    </div>
-  </nav>
+  <!-- smoked-glass shards (three.js, glass.js) -->
+  <canvas id="glass"></canvas>
 
-  <section id="simulator-view" class="hidden" aria-label="Embedded HTML simulator">
-    <iframe id="sim-iframe" src="simulator.html" title="Python HTML Simulator" allow="fullscreen"></iframe>
-  </section>
+  <!-- the page block: printed on the glass, mapped onto the tilted slab with matrix3d (fx.js) -->
+
+    <!-- nav slab: workspace tabs · page links · simulator toolbar · call to action -->
+  <div class="lay" id="lay-nav">
+    <nav id="top-nav-bar" aria-label="Workspace switcher">
+      <div class="nav-tabs">
+        <svg class="logo" viewBox="0 0 46 40" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="22" cy="20" rx="19" ry="9" transform="rotate(-38 22 20)"/><ellipse cx="22" cy="20" rx="19" ry="9" transform="rotate(38 22 20)"/></g><circle cx="35" cy="8" r="3.6" fill="currentColor"/></svg>
+        <button id="tab-orbit" class="nav-tab active" type="button">Orbit Pixels</button>
+        <button id="tab-sim" class="nav-tab" type="button">Simulator</button>
+      </div>
+      <div id="sim-toolbar" class="sim-toolbar hidden">
+        <label class="btn-small sim-file-btn" title="Load a local standalone HTML simulator">
+          Load HTML…
+          <input id="sim-file-input" type="file" accept=".html,.htm,text/html" hidden />
+        </label>
+        <button id="btn-sim-reload" class="btn-small" type="button" title="Reload simulator">↻ Reload</button>
+        <button id="btn-sim-record" class="btn-primary sim-record-btn" type="button">▶ Render &amp; Illustrate in Orbit Pixels</button>
+        <span id="sim-record-status" class="mono small muted"></span>
+        <a id="btn-sim-download" class="btn-small hidden" download="simulator_capture.webm">⬇ Save WebM</a>
+      </div>
+      <nav class="links" aria-label="Page">
+        <button type="button" data-open="sequence">Sequence</button>
+        <button type="button" data-open="about">About</button>
+        <a href="https://arxiv.org/abs/1606.01744" target="_blank" rel="noopener">Kepler data</a>
+      </nav>
+      <button type="button" class="cta" data-open="sequence">Open sequence</button>
+    </nav>
+  </div>
+
+  <div class="lay" id="lay-sim">
+    <section id="simulator-view" class="hidden" aria-label="Embedded HTML simulator">
+      <iframe id="sim-iframe" src="simulator.html" title="Python HTML Simulator" allow="fullscreen"></iframe>
+    </section>
+  </div>
 
   <div id="app">
-    <main id="stage-column">
-      <div id="viewport-wrap">
-        <canvas id="gl-canvas"></canvas>
-        <div id="three-container" class="hidden"></div>
+      <main id="stage-column">
+        <div class="lay" id="lay-a">
+        <!-- the plate: the live render -->
+        <div id="viewport-wrap">
+          <canvas id="gl-canvas"></canvas>
+          <div id="three-container" class="hidden"></div>
+          <div id="warp-rays" aria-hidden="true"></div>
+          <div id="viewport-overlay">
+            <div id="mode-pill" class="pill">Image View · click any pixel to zoom into 3D</div>
+            <div id="time-badge" class="pill mono">t = 0.00 s</div>
+          </div>
 
-        <div id="warp-rays" aria-hidden="true"></div>
+          <div id="hud-3d" class="hidden">
+            <div class="hud-3d-header">
+              <span id="hud-3d-title" class="mono">Star System</span>
+              <div class="hud-3d-actions">
+                <button id="btn-tilt-3d" class="btn-small" title="Tilt camera to orbital 3D view">Tilt 3D</button>
+                <button id="btn-exit-3d" class="btn-small">← Image</button>
+              </div>
+            </div>
+            <div class="hud-3d-body">
+              <canvas id="inset-canvas" width="96" height="96"></canvas>
+              <div id="hud-3d-metrics" class="mono"></div>
+            </div>
+            <a class="small timing-source" target="_blank" rel="noopener">Kepler timing measurements · Holczer et al., Table 5</a>
+            <div class="hud-3d-hint">Drag to orbit · Scroll to zoom · Click or Esc to return</div>
+          </div>
+
+          <div id="loading-overlay" class="hidden">
+            <div class="spinner"></div>
+            <div id="loading-text">Solving planetary orbits…</div>
+          </div>
+        </div>
+
+        <!-- the caption, printed across the cuts -->
         <div id="evolution-hud" aria-live="polite">
-          <div class="eyebrow">OUT OF SYNC · SAME PLANETS, NEW POSSIBILITIES</div>
+          <div class="eyebrow">Out of sync · same planets, new possibilities</div>
           <h2 id="evolution-status">A universe in sync</h2>
           <div id="evolution-detail">Initial orbital periods encode the first image.</div>
           <div id="evolution-time" class="mono"></div>
           <div class="epoch-track"><div id="epoch-progress"></div></div>
         </div>
-        <div id="viewport-overlay">
-          <div id="mode-pill" class="pill">Image View · click any pixel to zoom into 3D</div>
-          <div id="time-badge" class="pill mono">t = 0.00 s</div>
+
+        <!-- the shelf: formed images on a curved arc (arranged by fx.js) -->
+        <div id="sequence-list" aria-label="Seek to a formed image"></div>
         </div>
 
-        <div id="hud-3d" class="hidden">
-          <div class="hud-3d-header">
-            <span id="hud-3d-title" class="mono">Star System</span>
-            <div style="display:flex;gap:4px">
-              <button id="btn-tilt-3d" class="btn-small" title="Tilt camera to orbital 3D view">Tilt 3D</button>
-              <button id="btn-exit-3d" class="btn-small">← Image</button>
-            </div>
-          </div>
-          <div class="hud-3d-body">
-            <canvas id="inset-canvas" width="96" height="96"></canvas>
-            <div id="hud-3d-metrics" class="mono"></div>
-          </div>
-          <a class="small timing-source" target="_blank" rel="noopener">Kepler timing measurements · Holczer et al., Table 5</a>
-          <div class="hud-3d-hint">Drag to orbit · Scroll to zoom · Click or Esc to return</div>
+        <div class="lay" id="lay-b">
+        <aside id="ledger" class="rail">
+          <h3>Optimisation &amp; physics</h3>
+          <div id="stats-grid" class="stats-grid mono"><div class="muted">Generate a sequence to see stats.</div></div>
+        </aside>
         </div>
-
-        <div id="loading-overlay" class="hidden">
-          <div class="spinner"></div>
-          <div id="loading-text">Solving planetary orbits…</div>
-        </div>
-      </div>
-
-      <!-- Video-style player bar directly underneath the image viewport -->
-      <section id="player-bar">
-        <div id="scrub-wrap">
-          <div id="scrub-track">
-            <div id="scrub-fill"></div>
-            <div id="scrub-thumb"></div>
-          </div>
-        </div>
-
-        <div id="player-controls">
-          <div class="ctrl-group">
-            <button id="btn-play" class="btn-icon" title="Play / Pause (Space)">▶</button>
-            <button id="btn-step-back" class="btn-icon" title="Step back 1 frame (,)">⏮</button>
-            <button id="btn-step-fwd" class="btn-icon" title="Step forward 1 frame (.)">⏭</button>
-            <button id="btn-ff" class="btn-icon" title="Fast-forward cycle (2× / 4× / 8×)">⏩</button>
-            <button id="btn-loop" class="btn-icon" title="Replay sequence from the synchronised beginning">🔁</button>
-            <span id="player-time" class="mono">0.00 / — s</span>
-          </div>
-
-          <div class="ctrl-group speed-group">
-            <label for="speed-slider" class="muted">Speed</label>
-            <input id="speed-slider" type="range" min="-1" max="0.9031" step="0.01" value="0" />
-            <span id="speed-readout" class="mono">1.00×</span>
-            <div class="speed-presets">
-              <button class="btn-chip" data-speed="0.1">0.1×</button>
-              <button class="btn-chip" data-speed="0.5">0.5×</button>
-              <button class="btn-chip active" data-speed="1">1×</button>
-              <button class="btn-chip" data-speed="2">2×</button>
-              <button class="btn-chip" data-speed="4">4×</button>
-              <button class="btn-chip" data-speed="8">8×</button>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <aside id="side-panel">
-      <div class="panel-header">
-        <h1>Orbit Pixels</h1>
-        <button id="btn-toggle-panel" class="btn-small" title="Collapse / expand sidebar">Hide</button>
-      </div>
-
-      <div class="panel-content">
-        <section class="card">
-          <h2>Your image sequence</h2>
-          <p class="small muted">Start in sync. Let time reveal colourful images via Doppler-shifted Planckian stars and perspective eclipses.</p>
-          <label class="upload-box">
-            <input id="files-input" type="file" accept="image/png,.png,video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.gif" multiple />
-            <span class="upload-label">＋ Add PNG images or local video</span>
-            <span class="upload-meta muted">2, 3, 4+ PNGs or a local video · accelerates to 30/60 fps</span>
-          </label>
-          <div id="image-list"></div>
-          <div id="upload-error" class="error-text hidden"></div>
-
-          <div class="form-row">
-            <label for="res-slider">Resolution: <strong id="res-val" class="mono">128</strong></label>
-            <input id="res-slider" type="range" min="16" max="512" step="16" value="128" />
-          </div>
-
-          <div class="form-row">
-            <label for="timelapse-slider">Time-lapse: <strong id="timelapse-val" class="mono">80×</strong> real time</label>
-            <input id="timelapse-slider" type="range" min="1.3" max="3.2" step="0.001" value="1.903" />
-          </div>
-
-          <div class="timing-grid">
-            <label>Reveal (s)<input id="reveal-duration" type="number" min="0.1" step="0.5" value="15" /></label>
-            <label>Fast-forward (s)<input id="transition-duration" type="number" min="0.1" step="0.5" value="5" /></label>
-            <label>Hold (s)<input id="hold-duration" type="number" min="0" step="0.5" value="2.5" /></label>
-          </div>
-          <div class="timing-grid">
-            <label>Video FPS
-              <select id="video-fps">
-                <option value="30" selected>30 fps</option>
-                <option value="60">60 fps</option>
-              </select>
-            </label>
-          </div>
-          <div class="btn-row">
-            <button id="btn-solve" class="btn-primary" disabled>Generate demo</button>
-          </div>
-          <div class="form-row inline">
-            <label for="demo-count">Demo images</label>
-            <input id="demo-count" type="number" min="1" value="2" />
-            <button id="btn-demo" class="btn-secondary">Play demo</button>
-          </div>
-          <div id="sequence-list" aria-label="Seek to a formed image"></div>
-        </section>
-
-        <section class="card">
-          <h2>Optimisation &amp; Physics</h2>
-          <div id="stats-grid" class="stats-grid mono">
-            <div class="muted">Generate a sequence to see stats.</div>
-          </div>
-        </section>
-
-        <section class="card">
-          <h2>Pixel Inspector <span id="insp-coord" class="mono muted">—</span></h2>
+        <div class="lay" id="lay-c">
+        <aside id="inspector" class="rail">
+          <h3>Pixel inspector <span id="insp-coord" class="mono muted">—</span></h3>
           <canvas id="delta-chart" width="290" height="120"></canvas>
           <p class="small muted">Angular velocity change from birth (%) · vertical markers show image formation</p>
           <div id="planet-table"></div>
           <div id="insp-readout" class="mono small muted">Hover any pixel in Image View.</div>
           <a class="small timing-source" target="_blank" rel="noopener">Kepler timing measurements · Holczer et al., Table 5</a>
+        </aside>
+
+        </div>
+        <div class="lay" id="lay-d">
+        <!-- transport + ruler -->
+        <section id="player-bar">
+          <div id="player-controls">
+            <div class="ctrl-group">
+              <button id="btn-play" class="btn-icon" title="Play / Pause (Space)">▶</button>
+              <button id="btn-step-back" class="btn-icon" title="Step back 1 frame (,)">⏮</button>
+              <button id="btn-step-fwd" class="btn-icon" title="Step forward 1 frame (.)">⏭</button>
+              <button id="btn-ff" class="btn-icon" title="Fast-forward cycle (2× / 4× / 8×)">⏩</button>
+              <button id="btn-loop" class="btn-icon" title="Replay sequence from the synchronised beginning">↻</button>
+              <span id="player-time" class="mono">0.00 / — s</span>
+            </div>
+            <div class="ctrl-group speed-group">
+              <label for="speed-slider" class="muted">Speed</label>
+              <input id="speed-slider" type="range" min="-1" max="0.9031" step="0.01" value="0" />
+              <span id="speed-readout" class="mono">1.00×</span>
+              <div class="speed-presets">
+                <button class="btn-chip" data-speed="0.1">0.1×</button><button class="btn-chip" data-speed="0.5">0.5×</button>
+                <button class="btn-chip active" data-speed="1">1×</button><button class="btn-chip" data-speed="2">2×</button>
+                <button class="btn-chip" data-speed="4">4×</button><button class="btn-chip" data-speed="8">8×</button>
+              </div>
+            </div>
+          </div>
+          <div id="scrub-wrap"><div id="scrub-track"><div id="scrub-fill"></div><div id="scrub-thumb"></div></div></div>
         </section>
-        <section class="card model-note">
-          <h2>A hypothetical future</h2>
-          <p>NASA orbital periods guide the first reveal. For later images, the spread in transit times measured by Kepler sets a limit on each planet’s effective frequency change. The inspector identifies the observed planet used for that limit.</p>
-          <p>The simulation assumes offsets within these bounds can persist over a much longer epoch than Kepler observed. The solver chooses a path and a shared elapsed time for each reveal. These paths are hypothetical.</p>
-          <p>Each star’s hue is shifted along a broadened Planckian locus via the relativistic Doppler effect while perspective eclipses control brightness. Click any pixel to inspect its relative speed and all real sibling planets and exomoons in 3D System View.</p>
-        </section>
-      </div>
-    </aside>
+        </div>
+      </main>
   </div>
 
-  <button id="btn-show-panel" class="hidden">Show Panel</button>
+  <!-- the second view: sequence controls + about. It fades in once the glass has shattered. -->
+  <aside id="side-panel">
+    <div class="cols">
+      <section class="card" id="card-create">
+        <h2>Your image sequence</h2>
+        <p class="lead">Start in sync. Let time reveal colourful images via Doppler-shifted Planckian stars and perspective eclipses.</p>
+        <label class="upload-box">
+          <input id="files-input" type="file" accept="image/png,.png,video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.gif" multiple />
+          <span class="upload-label">Add PNG images or local video</span>
+          <span class="upload-meta">2, 3, 4+ PNGs or a local video · accelerates to 30/60 fps</span>
+        </label>
+        <div id="image-list"></div>
+        <div id="upload-error" class="error-text hidden"></div>
 
+        <div class="form-row"><label for="res-slider"><span>Resolution</span><strong id="res-val" class="mono">128</strong></label><input id="res-slider" type="range" min="16" max="512" step="16" value="128" /></div>
+        <div class="form-row"><label for="timelapse-slider"><span>Time-lapse <em>· × real time</em></span><strong id="timelapse-val" class="mono">80×</strong></label><input id="timelapse-slider" type="range" min="1.3" max="3.2" step="0.001" value="1.903" /></div>
+        <div class="timing-grid">
+          <label>Reveal (s)<input id="reveal-duration" type="number" min="0.1" step="0.5" value="15" /></label>
+          <label>Fast-forward (s)<input id="transition-duration" type="number" min="0.1" step="0.5" value="5" /></label>
+          <label>Hold (s)<input id="hold-duration" type="number" min="0" step="0.5" value="2.5" /></label>
+        </div>
+        <div class="timing-grid single">
+          <label>Video FPS
+            <select id="video-fps"><option value="30" selected>30 fps</option><option value="60">60 fps</option></select>
+          </label>
+        </div>
+        <div class="btn-row"><button id="btn-solve" class="btn-primary" disabled>Generate demo</button></div>
+        <div class="form-row inline"><label for="demo-count">Demo images</label><input id="demo-count" type="number" min="1" value="2" /><button id="btn-demo" class="btn-secondary">Play demo</button></div>
+      </section>
+
+      <section class="card model-note" id="card-about">
+        <h2>A hypothetical future</h2>
+        <p>NASA orbital periods guide the first reveal. For later images, the spread in transit times measured by Kepler sets a limit on each planet’s effective frequency change. The inspector identifies the observed planet used for that limit.</p>
+        <p>The simulation assumes offsets within these bounds can persist over a much longer epoch than Kepler observed. The solver chooses a path and a shared elapsed time for each reveal. These paths are hypothetical.</p>
+        <p>Each star’s hue is shifted along a broadened Planckian locus via the relativistic Doppler effect while perspective eclipses control brightness. Click any pixel to inspect its relative speed and all real sibling planets and exomoons in 3D System View.</p>
+      </section>
+    </div>
+    <!-- kept only because app.js looks these up; the second view replaces the old sidebar -->
+    <button id="btn-toggle-panel" class="hidden" tabindex="-1" aria-hidden="true"></button>
+  </aside>
+  <button id="back" aria-label="Back">← Back</button>
+  <button id="btn-show-panel" class="hidden" tabindex="-1" aria-hidden="true"></button>
+
+  <script src="slider.js" defer></script>
   <script type="module" src="app.js"></script>
+  <script type="module" src="fx.js"></script>
 </body>
 </html>

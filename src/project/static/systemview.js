@@ -291,7 +291,7 @@ export class SystemView3D {
     this.titleEl = document.getElementById('hud-3d-title');
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0a1030);
+    this.scene.background = new THREE.Color(0x050817);
 
     this.camera = new THREE.PerspectiveCamera(ORBIT_FOV, 1, 0.001, 5000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true });

@@ -335,6 +335,7 @@ function renderStats(r) {
   statsGrid.replaceChildren();
   for(const [key,value] of rows){const a=document.createElement('div'),b=document.createElement('div');a.className='k';b.className='v';a.textContent=key;b.textContent=value;statsGrid.append(a,b);}
 }
+let fallbackNote='';
 async function generate(demo=false) {
   uploadError.classList.add('hidden');
   const useDefaultVideo = !demo && chosen.length === 0 && !chosenVideo && hasDefaultVideo;
@@ -359,7 +360,17 @@ async function generate(demo=false) {
       simRecordStatus.textContent = `Saved: ${json.saved_video_path}`;
     }
     applySolved(json);
-  } catch(e) {showError(e.message);} finally {setLoading(false);}
+  } catch(e) {
+    showError(e.message);
+    // The bundled default video needs ffmpeg. If it cannot be decoded, fall back to the built-in demo pair instead of leaving an empty canvas.
+    if (useDefaultVideo) {hasDefaultVideo=false;fallbackNote=e.message;}
+  } finally {setLoading(false);}
+  if (fallbackNote) {
+    const why=fallbackNote;fallbackNote='';
+    renderUploads();
+    await generate(true);
+    showError(`Default video unavailable (${why}). Showing the built-in demo instead.`);
+  }
 }
 btnSolve.addEventListener('click',()=>generate());
 btnDemo.addEventListener('click',()=>generate(true));
@@ -368,6 +379,9 @@ let chartCache=null;
 function drawInspector(t) {
   if(!appData||!inspectedCell)return;
   const [col,row]=inspectedCell,idx=row*appData.shape[1]+col;
+  // size the chart in device pixels so lines and the label stay sharp at any layout size
+  const dpr=Math.min(2,window.devicePixelRatio||1),cw=Math.round(deltaChart.clientWidth*dpr),ch=Math.round(deltaChart.clientHeight*dpr);
+  if(cw>8&&ch>8&&(deltaChart.width!==cw||deltaChart.height!==ch)){deltaChart.width=cw;deltaChart.height=ch;}
   const ctx=deltaChart.getContext('2d'),W=deltaChart.width,H=deltaChart.height;
   if(!chartCache||chartCache.idx!==idx) {
     const times=[0];
@@ -378,14 +392,14 @@ function drawInspector(t) {
     chartCache={idx,times,values,bound};
   }
   const toX=ts=>ts/appData.report.duration*W,toY=v=>H*.5-v/chartCache.bound*H*.4;
-  ctx.clearRect(0,0,W,H);ctx.strokeStyle='#24536a';
+  ctx.clearRect(0,0,W,H);ctx.lineWidth=dpr;ctx.strokeStyle='rgba(157,176,255,.28)';
   const fts=appData.report.formation_times;
   const ftStep=Math.max(1,Math.ceil(fts.length/24));
   for(let k=0;k<fts.length;k+=ftStep){const time=fts[k];ctx.beginPath();ctx.moveTo(toX(time),0);ctx.lineTo(toX(time),H);ctx.stroke();}
-  ctx.strokeStyle='#4cc9f0';ctx.beginPath();
+  ctx.strokeStyle='#9db0ff';ctx.lineWidth=1.5*dpr;ctx.beginPath();
   chartCache.times.forEach((time,j)=>{const x=toX(time),y=toY(chartCache.values[j]);j?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();
-  ctx.strokeStyle='#fff';ctx.beginPath();ctx.moveTo(toX(t),0);ctx.lineTo(toX(t),H);ctx.stroke();
-  ctx.fillStyle='#8b9bc9';ctx.font='9px monospace';ctx.fillText(`±${chartCache.bound.toFixed(5)}% ω`,4,H-5);
+  ctx.strokeStyle='#fff';ctx.lineWidth=dpr;ctx.beginPath();ctx.moveTo(toX(t),0);ctx.lineTo(toX(t),H);ctx.stroke();
+  ctx.fillStyle='rgba(226,232,255,.5)';ctx.font=`${Math.round(12.5*dpr)}px Inter, system-ui, sans-serif`;ctx.fillText(`±${chartCache.bound.toFixed(5)}% ω`,6*dpr,H-6*dpr);
   const st=evolvedState(appData,t,idx),initial=appData.epochs[0].omega[idx];
   const doppler=dopplerStateAt(appData,t,idx);
   const info=starCache.get(`${appData.starIdx[idx]}_${appData.params.timelapse}`);

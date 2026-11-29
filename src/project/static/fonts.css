@@ -1,0 +1,4 @@
+/* Local copies of the typefaces (latin subset): Bricolage Grotesque (display), Geist (UI), Geist Mono (numbers). SIL OFL. */
+@font-face{font-family:'Bricolage Grotesque';font-style:normal;font-weight:400 800;font-display:swap;src:url('./fonts/BricolageGrotesque-latin.woff2') format('woff2');}
+@font-face{font-family:'Geist';font-style:normal;font-weight:400 700;font-display:swap;src:url('./fonts/Geist-latin.woff2') format('woff2');}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:400 600;font-display:swap;src:url('./fonts/GeistMono-latin.woff2') format('woff2');}
