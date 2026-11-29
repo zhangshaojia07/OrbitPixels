@@ -29,13 +29,17 @@ class Params:
     transition: float = 5.0
     hold: float = 2.5
     migration_cycles: float = 1.0
+    video_fps: float = 30.0
+    accel_decay: float = 0.42
 
     def __post_init__(self):
-        for key in ('timelapse', 'reveal', 'transition', 'migration_cycles', 'eclipse_ratio'):
+        for key in ('timelapse', 'reveal', 'transition', 'migration_cycles', 'eclipse_ratio', 'video_fps'):
             if not np.isfinite(getattr(self, key)) or getattr(self, key) <= 0:
                 raise ValueError(f'{key} must be finite and positive')
         if not np.isfinite(self.hold) or self.hold < 0:
             raise ValueError('hold must be finite and non-negative')
+        if not np.isfinite(self.accel_decay) or not (0.0 < self.accel_decay <= 1.0):
+            raise ValueError('accel_decay must be in (0, 1]')
 
     @property
     def years_per_second(self):

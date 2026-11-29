@@ -10,7 +10,7 @@
 
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { evolvedState, clockAt, timingReadout, TAU } from './kinematics.js';
+import { evolvedState, dopplerStateAt, formatDopplerSpeed, timingReadout, TAU } from './kinematics.js';
 
 const ORBIT_FOV = 42.0;
 
@@ -66,37 +66,46 @@ void main() {
   vec3 n = normalize(vNormalObj);
   float mu = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
   float om = 1.0 - mu;
-  float limb = 1.0 - 0.34 * om - 0.20 * om * om;
 
-  // Domain-warped multi-scale cellular plasma granulation
-  vec3 drift = vec3(uSeed * 23.0, uTime * 0.06, uSeed * 11.0);
+  // Keep star photosphere bright and gently tinted (no artificial chroma boost)
+  vec3 vivid = mix(uColor, vec3(1.0), 0.30);
+
+  // Subtle limb deepening + incandescent chromospheric rim (illustration style)
+  float limb = 1.0 - 0.18 * om - 0.12 * om * om;
+
+  // Fine-grained boiling convective granulation across the full photosphere
+  vec3 drift = vec3(uSeed * 23.0, uTime * 0.055, uSeed * 11.0);
   vec3 w = vec3(
-    fbm(n * 4.8 + drift),
-    fbm(n * 4.8 + drift + vec3(5.2, 1.3, 2.8)),
-    fbm(n * 4.8 + drift + vec3(2.1, 6.7, 4.4))
+    noise3(n * 5.5 + drift),
+    noise3(n * 5.5 + drift + vec3(5.2, 1.3, 2.8)),
+    noise3(n * 5.5 + drift + vec3(2.1, 6.7, 4.4))
   );
-  vec3 p = n + (w - 0.5) * 0.22;
+  vec3 p = n + (w - 0.5) * 0.09;
 
-  float c1 = 1.0 - abs(noise3(p * 18.0 + drift * 0.7) * 2.0 - 1.0);
-  float c2 = 1.0 - abs(noise3(p * 38.0 - drift * 1.1) * 2.0 - 1.0);
-  float fine = noise3(p * 64.0 + vec3(0.0, uTime * 0.12, 0.0));
-  float cells = c1 * 0.50 + c2 * 0.34 + fine * 0.16;
+  float g1 = noise3(p * 24.0 + drift * 0.6);
+  float g2 = noise3(p * 52.0 - drift * 1.1);
+  float g3 = noise3(p * 96.0 + vec3(0.0, uTime * 0.16, 0.0));
+  float gran = g1 * 0.30 + g2 * 0.45 + g3 * 0.25;
 
-  float granules = smoothstep(0.28, 0.88, cells);
-  float filaments = pow(clamp(c1 * c2, 0.0, 1.0), 2.1);
-  float spot = smoothstep(0.16, 0.27, fbm(n * 3.4 + vec3(uSeed * 41.0, 0.0, uTime * 0.018)));
+  float ridge = 1.0 - abs(noise3(p * 32.0 + drift * 0.85) * 2.0 - 1.0);
+  float cellFill = smoothstep(0.24, 0.76, gran);
+  float brightCaps = smoothstep(0.62, 0.88, g2 * 0.6 + g3 * 0.4);
+  float hotNetwork = pow(clamp(ridge, 0.0, 1.0), 3.2) * smoothstep(0.42, 0.80, g1);
+  float macro = 0.84 + 0.16 * fbm(n * 3.2 + drift * 0.25);
 
-  vec3 darkCol = pow(max(uColor, vec3(0.001)), vec3(1.65)) * 0.42;
-  vec3 midCol = uColor * 0.96;
-  vec3 hotCol = mix(uColor, vec3(1.0), 0.74);
+  vec3 darkCol = pow(max(vivid, vec3(0.002)), vec3(1.55)) * 0.32;
+  vec3 midCol = vivid * 0.94;
+  vec3 hotCol = mix(vivid, vec3(1.0), 0.78);
+  vec3 sparkCol = mix(vivid, vec3(1.0), 0.94);
 
-  vec3 surf = mix(darkCol, midCol, granules);
-  surf = mix(surf, hotCol, clamp(filaments * 1.35 + smoothstep(0.75, 0.95, cells) * 0.45, 0.0, 1.0));
-  surf *= mix(0.35, 1.0, spot);
+  vec3 surf = mix(darkCol, midCol, cellFill);
+  surf = mix(surf, hotCol, clamp(brightCaps * 0.80 + hotNetwork * 0.88, 0.0, 1.0));
+  surf = mix(surf, sparkCol, smoothstep(0.78, 0.95, g3 * 0.55 + g2 * 0.45) * 0.58);
+  surf *= macro;
 
-  // Incandescent chromospheric rim right at the limb
-  float chromo = pow(om, 3.0) * 0.42;
-  vec3 col = clamp(surf * limb + mix(uColor, vec3(1.0), 0.38) * chromo, 0.0, 1.0);
+  // Crisp glowing chromospheric rim right at the limb
+  float rim = pow(om, 2.8) * 0.56 + pow(om, 7.0) * 0.42;
+  vec3 col = clamp(surf * limb + mix(vivid, vec3(1.0), 0.52) * rim, 0.0, 1.0);
   // Linear -> sRGB
   col = pow(col, vec3(1.0 / 2.2));
   gl_FragColor = vec4(col, 1.0);
@@ -146,73 +155,32 @@ float fbm(vec3 p) {
 
 void main() {
   float r = length(vPos);
-  if (r > 3.6) discard;
-  float d = max(r - 0.98, 0.0);
-  vec2 dir = vPos / max(r, 1e-4);
-  vec3 rayCoord = vec3(dir * 3.8, uSeed * 19.0);
+  if (r > 4.7) discard;
+  float d = max(r - 0.985, 0.0);
+  float ang = atan(vPos.y, vPos.x);
 
-  // Swirling coronal streamers & outward-flowing plasma plumes
-  float rays = fbm(rayCoord + vec3(0.0, 0.0, r * 1.15 - uTime * 0.35));
-  float fine = noise3(vec3(dir * 10.0, uSeed * 37.0 + r * 2.4 - uTime * 0.72));
-  float prom = pow(max(noise3(vec3(dir * 7.0, uSeed * 13.0 + uTime * 0.25)), 0.0), 2.4);
+  vec3 vivid = mix(uColor, vec3(1.0), 0.30);
 
-  float innerRim = exp(-d * 6.5) * (0.58 + 0.42 * prom);
-  float streamers = exp(-d * 1.75) * (0.14 + 0.34 * pow(max(rays, 0.0), 1.5)) * (0.65 + 0.65 * fine);
-  float outerHalo = exp(-d * 1.05) * 0.14;
-  float edgeFade = smoothstep(3.6, 2.1, r);
+  // Subtle spiral sweep for coronal helmet streamers & magnetic field rays
+  float swirl = ang + d * 0.16;
+  vec2 sDir = vec2(cos(swirl), sin(swirl));
+  vec2 rDir = vec2(cos(ang), sin(ang));
 
-  float intensity = (innerRim + streamers + outerHalo) * edgeFade;
-  vec3 hotCol = mix(uColor, vec3(1.0), exp(-d * 7.5) * 0.58);
+  float rays = fbm(vec3(sDir * 4.2, uSeed * 19.0 + r * 1.1 - uTime * 0.42));
+  float fineRays = noise3(vec3(sDir * 13.0, uSeed * 37.0 + r * 2.6 - uTime * 0.92));
+  // Arching solar prominences & limb flares licking off the chromosphere
+  float promNoise = noise3(vec3(rDir * 8.5, uSeed * 13.0 + uTime * 0.30));
+  float promArch = pow(max(promNoise, 0.0), 2.5) * exp(-d * 4.8);
+
+  float innerHalo = exp(-d * 9.2) * (0.76 + 0.32 * promNoise);
+  float streamers = exp(-d * 1.45) * (0.12 + 0.42 * pow(max(rays, 0.0), 1.55)) * (0.55 + 0.80 * fineRays);
+  float outerBloom = exp(-d * 0.82) * 0.16;
+  float edgeFade = smoothstep(4.7, 2.4, r);
+
+  float intensity = (innerHalo + promArch * 0.68 + streamers + outerBloom) * edgeFade;
+  vec3 hotCol = mix(vivid, vec3(1.0), exp(-d * 8.5) * 0.65);
   vec3 col = pow(clamp(hotCol * intensity, 0.0, 1.0), vec3(1.0 / 2.2));
   gl_FragColor = vec4(col, clamp(intensity, 0.0, 1.0));
-}
-`;
-
-const WIND_VERT = `
-attribute vec3 aDir;
-attribute float aPhase;
-attribute float aSpeed;
-attribute float aSize;
-uniform float uTime;
-uniform float uSpan;
-varying float vAlpha;
-varying float vHot;
-
-void main() {
-  float prog = fract(aPhase + uTime * aSpeed);
-  float r = 1.06 + pow(prog, 1.35) * uSpan;
-  // Gentle Parker-spiral twist around the stellar spin axis
-  float twist = (r - 1.06) * 0.075;
-  float ct = cos(twist);
-  float st = sin(twist);
-  vec3 d = vec3(aDir.x * ct - aDir.z * st, aDir.y, aDir.x * st + aDir.z * ct);
-  vec3 pos = d * r;
-
-  float fadeIn = smoothstep(0.0, 0.12, prog);
-  float fadeOut = 1.0 - smoothstep(0.42, 1.0, prog);
-  vAlpha = fadeIn * fadeOut;
-  vHot = 1.0 - smoothstep(0.0, 0.35, prog);
-
-  vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-  gl_PointSize = clamp(aSize * (160.0 / max(-mvPos.z, 1.0)), 1.5, 14.0);
-  gl_Position = projectionMatrix * mvPos;
-}
-`;
-
-const WIND_FRAG = `
-uniform vec3 uColor;
-uniform float uOpacity;
-varying float vAlpha;
-varying float vHot;
-
-void main() {
-  vec2 c = gl_PointCoord * 2.0 - 1.0;
-  float r2 = dot(c, c);
-  if (r2 > 1.0) discard;
-  float glow = exp(-r2 * 4.5);
-  vec3 col = mix(uColor, vec3(1.0), 0.35 + 0.45 * vHot);
-  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
-  gl_FragColor = vec4(col, glow * vAlpha * uOpacity);
 }
 `;
 
@@ -301,19 +269,6 @@ void main() {
 }
 `;
 
-function makeReticleTexture(colorStr) {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const ctx = c.getContext('2d');
-  ctx.strokeStyle = colorStr;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(32, 32, 22, 0, Math.PI * 2);
-  ctx.stroke();
-  return new THREE.CanvasTexture(c);
-}
-
 function makeOrbitRing(radius, colorHex, opacity = 0.42) {
   const segs = 160;
   const pts = [];
@@ -350,8 +305,6 @@ export class SystemView3D {
 
     this.dynamicGroup = new THREE.Group();
     this.scene.add(this.dynamicGroup);
-    this.reticlePrimaryTex = makeReticleTexture('#4cc9f0');
-    this.reticleSibTex = makeReticleTexture('rgba(255,255,255,0.55)');
 
     this._buildStaticScene();
     this._bindExitClick();
@@ -408,51 +361,8 @@ export class SystemView3D {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.starCorona = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), this.coronaMat);
+    this.starCorona = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 9.6), this.coronaMat);
     this.scene.add(this.starCorona);
-
-    // 3D Streaming Solar Wind particles (radial outflow with subtle Parker spiral)
-    const windCount = 900;
-    const windGeo = new THREE.BufferGeometry();
-    const wPos = new Float32Array(windCount * 3);
-    const wDir = new Float32Array(windCount * 3);
-    const wPhase = new Float32Array(windCount);
-    const wSpeed = new Float32Array(windCount);
-    const wSize = new Float32Array(windCount);
-    for (let i = 0; i < windCount; i++) {
-      const az = Math.random() * Math.PI * 2;
-      // Slightly denser near the equatorial plane while covering all 3D angles
-      const u = Math.random() * 2 - 1;
-      const sinLat = Math.sign(u) * Math.pow(Math.abs(u), 1.45);
-      const cosLat = Math.sqrt(Math.max(0, 1 - sinLat * sinLat));
-      wDir[i * 3 + 0] = cosLat * Math.cos(az);
-      wDir[i * 3 + 1] = sinLat;
-      wDir[i * 3 + 2] = cosLat * Math.sin(az);
-      wPhase[i] = Math.random();
-      wSpeed[i] = 0.08 + Math.random() * 0.14;
-      wSize[i] = 0.8 + Math.random() * 2.2;
-    }
-    windGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
-    windGeo.setAttribute('aDir', new THREE.BufferAttribute(wDir, 3));
-    windGeo.setAttribute('aPhase', new THREE.BufferAttribute(wPhase, 1));
-    windGeo.setAttribute('aSpeed', new THREE.BufferAttribute(wSpeed, 1));
-    windGeo.setAttribute('aSize', new THREE.BufferAttribute(wSize, 1));
-    this.windMat = new THREE.ShaderMaterial({
-      vertexShader: WIND_VERT,
-      fragmentShader: WIND_FRAG,
-      uniforms: {
-        uColor: { value: new THREE.Color(1, 0.9, 0.7) },
-        uTime: { value: 0 },
-        uSpan: { value: 12.0 },
-        uOpacity: { value: 0.42 },
-      },
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.solarWind = new THREE.Points(windGeo, this.windMat);
-    this.solarWind.frustumCulled = false;
-    this.scene.add(this.solarWind);
   }
 
   _bindExitClick() {
@@ -487,12 +397,13 @@ export class SystemView3D {
     const o4 = idx * 4;
     this.index=idx;
     const birth=evolvedState(data,t,idx);
+    const doppler=dopplerStateAt(data,t,idx);
 
     const phi = data.orbit[o4];
     const omega = data.orbit[o4 + 1];
     const aRs = birth.aRs;
     const rpRs = data.orbit[o4 + 3];
-    const starRgb = [data.star[o4], data.star[o4 + 1], data.star[o4 + 2]];
+    const starRgb = doppler.rgb;
     const seed = data.star[o4 + 3];
     const zCam = birth.zCam;
     const primaryLocal = data.planetLocal[idx];
@@ -503,7 +414,6 @@ export class SystemView3D {
     this.starMat.uniforms.uSeed.value = seed;
     this.coronaMat.uniforms.uColor.value.setRGB(starRgb[0], starRgb[1], starRgb[2]);
     this.coronaMat.uniforms.uSeed.value = seed;
-    this.windMat.uniforms.uColor.value.setRGB(starRgb[0], starRgb[1], starRgb[2]);
 
     this._clearDynamic();
 
@@ -541,18 +451,8 @@ export class SystemView3D {
       if(!isPrimary)ring.rotation.x=-Math.PI/2;
       this.dynamicGroup.add(ring);
 
-      // Subtle reticle so tiny true-scale planets remain easy to spot when zoomed out
-      const reticle = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: isPrimary ? this.reticlePrimaryTex : this.reticleSibTex,
-          transparent: true,
-          opacity: 0,
-          depthTest: false,
-        }),
-      );
-      this.dynamicGroup.add(reticle);
-
-      this.bodies.push({ pl, isPrimary, phi: pPhi, omega: pOm, a: pA, rp: pRp, mesh, ring, reticle });
+      const sibDir = isPrimary ? (data.orbitDir ? data.orbitDir[idx] : 1) : (Math.random() < 0.5 ? -1 : 1);
+      this.bodies.push({ pl, isPrimary, phi: pPhi, omega: pOm, a: pA, rp: pRp, dir: sibDir, mesh, ring });
 
       // Gas giants host an orbiting exomoon matching shaders.js
       if (isPrimary && pl.ptype >= 2) {
@@ -576,7 +476,6 @@ export class SystemView3D {
     }
 
     this.maxOrbit = maxA;
-    this.windMat.uniforms.uSpan.value = Math.max(8.0, Math.min(28.0, maxA * 1.45));
     this.controls.minDistance = Math.max(1.5, rpRs * 2.5);
     this.controls.maxDistance = Math.max(60, maxA * 6.0);
 
@@ -605,6 +504,7 @@ export class SystemView3D {
     this.metricsEl.innerHTML = `
       <div style="color:#4cc9f0;font-weight:600">${p.name} (${typeNames[p.ptype] || 'Planet'}${moonStr})</div>
       <div>Star: ${s.teff} K · ${s.st_rad} R☉ · ${distStr}</div>
+      <div id="hud-doppler" style="color:#ffd166;font-weight:600"></div>
       <div style="color:#a7f3d0">${s.src}</div>
       <div>Size: ${p.rade} R⊕ · R_p/R★ = ${p.rp.toFixed(4)}</div>
       <div>Orbit: P = ${p.per.toFixed(2)} d · a = ${p.a.toFixed(2)} R★</div>
@@ -675,10 +575,13 @@ export class SystemView3D {
     const animTime = performance.now() * 0.001;
     this.starMat.uniforms.uTime.value = animTime;
     this.coronaMat.uniforms.uTime.value = animTime;
-    this.windMat.uniforms.uTime.value = animTime;
-    this.windMat.uniforms.uOpacity.value = 0.22 + 0.34 * this.show3dFactor;
 
     const state=evolvedState(this.data,t,this.index);
+    const doppler=dopplerStateAt(this.data,t,this.index);
+    const [sr, sg, sb] = doppler.rgb;
+    this.primaryOrbit.starRgb = doppler.rgb;
+    this.starMat.uniforms.uColor.value.setRGB(sr, sg, sb);
+    this.coronaMat.uniforms.uColor.value.setRGB(sr, sg, sb);
     const normalSeconds=state.years/this.data.params.years_per_second;
     const oldZ=this.primaryOrbit.zCam;
     this.primaryOrbit.aRs=state.aRs;this.primaryOrbit.zCam=state.zCam;
@@ -686,25 +589,22 @@ export class SystemView3D {
       this.camera.position.z*=state.zCam/oldZ;
       const ep=this.eclipsePose();this.camera.fov=ep.fov;this.camera.updateProjectionMatrix();
     }
-    const camDist = this.camera.position.length();
     for (const b of this.bodies) {
-      const th = b.isPrimary ? state.theta : (b.omega*normalSeconds)%TAU;
+      const th = b.isPrimary ? state.theta : b.dir * ((b.omega*normalSeconds)%TAU);
       if(b.isPrimary) {
         b.mesh.position.set(state.aRs*Math.sin(th),0,state.aRs*Math.cos(th));
         b.ring.scale.setScalar(state.aRs/b.a);
       } else {
         b.mesh.position.set(b.a*Math.sin(th),b.a*Math.cos(th),0);
       }
+      b.mesh.material.uniforms.uStarColor.value.setRGB(sr, sg, sb);
       b.ring.material.opacity = (b.isPrimary ? 0.55 : 0.28) * this.show3dFactor;
-      b.reticle.position.copy(b.mesh.position);
-      const rScale = Math.max(b.rp * 3.2, camDist * 0.032);
-      b.reticle.scale.set(rScale, rScale, 1);
-      b.reticle.material.opacity = (b.isPrimary ? 0.85 : 0.45) * this.show3dFactor;
     }
     if (this.exomoon) {
       const parent = this.bodies[this.exomoon.parentIdx];
       const thm = (normalSeconds*0.35)%TAU;
       const am = this.exomoon.aMoon;
+      this.exomoon.mesh.material.uniforms.uStarColor.value.setRGB(sr, sg, sb);
       this.exomoon.mesh.position.set(
         parent.mesh.position.x + am * Math.sin(thm),
         am * 0.18 * Math.sin(thm * 1.1),
@@ -718,8 +618,11 @@ export class SystemView3D {
     this.starCorona.quaternion.copy(this.camera.quaternion);
     this.renderer.render(this.scene, this.camera);
 
-    const o = this.primaryOrbit;
     const st = state;
+    const dopplerEl = document.getElementById('hud-doppler');
+    if (dopplerEl) {
+      dopplerEl.textContent = `Rel. speed (cam–star): ${formatDopplerSpeed(doppler)} · T★ ${Math.round(doppler.teffRest)} → ${Math.round(doppler.teffObs)} K`;
+    }
     const liveEl = document.getElementById('hud-live-alpha');
     if (liveEl) {
       const initial=this.data.epochs[0].omega[this.index];

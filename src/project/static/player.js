@@ -34,17 +34,20 @@ export class Player {
   setTimeline(data) {
     this.duration=data.report.duration;
     this.track.querySelectorAll('.scrub-marker').forEach(el=>el.remove());
-    const markers=[0,...data.report.formation_times];
-    markers.forEach((time,i)=>{
+    const allMarkers=[0,...data.report.formation_times];
+    const indices = allMarkers.length <= 20
+      ? allMarkers.map((_, i) => i)
+      : [...new Set([0, 1, 2, 3, 4, ...Array.from({length: 12}, (_, k) => Math.round(k * (allMarkers.length - 1) / 11)), allMarkers.length - 1])].sort((a, b) => a - b);
+    indices.forEach((i)=>{
+      const time = allMarkers[i];
       const b=document.createElement('button');
       b.className='scrub-marker marker-img';
       b.style.left=`${time/this.duration*100}%`;
-      b.title=i ? `Image ${i} formed · ${time.toFixed(1)} s` : 'All planets synchronised';
+      b.title=i ? `Image ${i} formed · ${time.toFixed(2)} s` : '0: All systems synced';
       b.setAttribute('aria-label',b.title);
-      // Keep every marker seekable; hide crowded text for long sequences.
-      b.textContent=markers.length<=12 ? (i ? `${i}` : '0') : '·';
+      b.textContent=allMarkers.length<=12 ? (i ? `${i}` : '0') : (i <= 3 ? `${i}` : '·');
       b.addEventListener('pointerdown',e=>e.stopPropagation());
-      b.addEventListener('click',e=>{e.stopPropagation();this.setTime(time);});
+      b.addEventListener('click',e=>{e.stopPropagation();this.setPlaying(false);this.setTime(time);});
       this.track.appendChild(b);
     });
     this.setTime(0);

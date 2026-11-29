@@ -3,7 +3,7 @@
  * in true solar-eclipse perspective on the GPU, with pan/zoom/hover/click.
  */
 
-import { updateOrbitTextures } from './kinematics.js';
+import { dopplerBlendAt, updateOrbitTextures, updateStarTexture } from './kinematics.js';
 import { VERT_SRC, FRAG_SRC } from './shaders.js';
 
 function compile(gl, type, src) {
@@ -38,8 +38,8 @@ export class ImageView {
 
     this.u = {};
     for (const name of [
-      'u_orbit', 'u_star', 'u_meta', 'u_sib1',
-      'u_grid', 'u_cam', 'u_viewport', 'u_t', 'u_bg', 'u_hover', 'u_moon_phase',
+      'u_orbit', 'u_star', 'u_meta',
+      'u_grid', 'u_cam', 'u_viewport', 'u_t', 'u_bg', 'u_hover',
     ]) {
       this.u[name] = gl.getUniformLocation(prog, name);
     }
@@ -74,12 +74,12 @@ export class ImageView {
     this.texOrbit = this._makeRGBA32F(W, H, data.orbit);
     this.texStar = this._makeRGBA32F(W, H, data.star);
     this.texMeta = this._makeRGBA32F(W, H, data.meta);
-    this.texSib1 = this._makeRGBA32F(W, H, data.sib1);
-    this.textures = [this.texOrbit, this.texStar, this.texMeta, this.texSib1];
+    this.textures = [this.texOrbit, this.texStar, this.texMeta];
     this.orbitBuffer=new Float32Array(data.orbit);
+    this.starBuffer=new Float32Array(data.star);
     this.metaBuffer=new Float32Array(data.meta);
-    this.siblingBuffer=new Float32Array(data.sib1);
     this.lastTime=null;
+    this.lastStarKey=null;
     this.resetCamera();
   }
 
@@ -201,11 +201,17 @@ export class ImageView {
     }
 
     const [H, W] = this.data.shape;
-    const clock=updateOrbitTextures(this.data,t,this.orbitBuffer,this.metaBuffer,this.siblingBuffer);
+    updateOrbitTextures(this.data,t,this.orbitBuffer,this.metaBuffer);
+    const starKey=dopplerBlendAt(this.data,t).key;
     if(t!==this.lastTime) {
-      for(const [tex,buffer] of [[this.texOrbit,this.orbitBuffer],[this.texMeta,this.metaBuffer],[this.texSib1,this.siblingBuffer]]) {
+      for(const [tex,buffer] of [[this.texOrbit,this.orbitBuffer],[this.texMeta,this.metaBuffer]]) {
         gl.bindTexture(gl.TEXTURE_2D,tex);
         gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.FLOAT,buffer);
+      }
+      if(starKey!==this.lastStarKey && updateStarTexture(this.data,t,this.starBuffer)) {
+        gl.bindTexture(gl.TEXTURE_2D,this.texStar);
+        gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.FLOAT,this.starBuffer);
+        this.lastStarKey=starKey;
       }
       this.lastTime=t;
     }
@@ -216,7 +222,6 @@ export class ImageView {
       [this.texOrbit, this.u.u_orbit],
       [this.texStar, this.u.u_star],
       [this.texMeta, this.u.u_meta],
-      [this.texSib1, this.u.u_sib1],
     ];
     binds.forEach(([tex, loc], i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
@@ -228,8 +233,6 @@ export class ImageView {
     gl.uniform4f(this.u.u_cam, this.cam.cx, this.cam.cy, this._getHalfW(), this.cam.halfH);
     gl.uniform2f(this.u.u_viewport, this.canvas.width, this.canvas.height);
     gl.uniform1f(this.u.u_t, 0);
-    const moonPhase=clock.years/this.data.params.years_per_second*0.35;
-    gl.uniform1f(this.u.u_moon_phase,moonPhase%(2*Math.PI));
     gl.uniform3fv(this.u.u_bg, this.data.params.bg_linear);
     gl.uniform2f(this.u.u_hover, this.hover[0], this.hover[1]);
 

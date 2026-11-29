@@ -67,8 +67,10 @@ def timing_parameters(target, phase, omega, initial, R0, reveal, period_fraction
     base = mean_frequency * duration + initial * reveal
     natural = np.remainder(phase + base, TAU)
     alpha = inverse_angle(target, R0)
+    prev_angle = (phase + np.pi) % TAU - np.pi
     best = np.zeros_like(omega)
-    cost = np.full_like(omega, np.inf)
+    best_angle_diff = np.full_like(omega, np.inf)
+    best_freq_dist = np.full_like(omega, np.inf)
     for sign in (1, -1):
         # Nearest complete revolution for this front-transit branch.
         residual = (natural - sign * alpha + np.pi) % TAU - np.pi
@@ -89,9 +91,20 @@ def timing_parameters(target, phase, omega, initial, R0, reveal, period_fraction
             lo = np.where(below, mid, lo)
             hi = np.where(below, hi, mid)
         q = (lo + hi) / 2
-        distance = np.abs(q - center)
-        best = np.where(distance < cost, q, best)
-        cost = np.minimum(cost, distance)
+        final = omega * np.exp(q)
+        shift = duration * (omega * exprel(q) - mean_frequency) + reveal * (final - initial)
+        # Prefer the occlusion branch (left vs right) closest to the previous
+        # frame's planet position to avoid left-right wiggling during fast video
+        # playback; break ties by smallest frequency change.
+        angle = (sign * alpha + residual + shift + np.pi) % TAU - np.pi
+        angle_diff = np.abs(angle - prev_angle)
+        freq_dist = np.abs(q - center)
+        better = (angle_diff < best_angle_diff - 1e-9) | (
+            (np.abs(angle_diff - best_angle_diff) <= 1e-9) & (freq_dist < best_freq_dist)
+        )
+        best = np.where(better, q, best)
+        best_angle_diff = np.where(better, angle_diff, best_angle_diff)
+        best_freq_dist = np.where(better, freq_dist, best_freq_dist)
     return duration, best
 
 
@@ -118,17 +131,45 @@ def solve_evolution(targets, params, preferred, R0, inverse_angle, transmission,
         years += duration
         screen += screen_duration
 
+    def step_durations(j: int) -> tuple[float, float, float]:
+        """Screen durations (transition, reveal, hold) for image index j.
+
+        Image 0 and Image 1 use full durations; subsequent images accelerate
+        geometrically until reaching smooth video playback at params.video_fps.
+        """
+        if j <= 1:
+            return params.transition, params.reveal, params.hold
+        scale = params.accel_decay ** (j - 1)
+        frame_dt = 1.0 / params.video_fps
+        raw_trans = params.transition * scale
+        raw_rev = params.reveal * scale
+        raw_hold = params.hold * scale
+        if raw_trans + raw_rev + raw_hold <= frame_dt * 1.15:
+            # Video-rate regime: seamless 30/60 fps without per-frame hold freezes
+            return 0.5 * frame_dt, 0.5 * frame_dt, 0.0
+        # Ensure we never drop below frame_dt while decaying smoothly
+        hold_d = raw_hold if raw_hold >= 0.06 else 0.0
+        motion_total = max(raw_trans + raw_rev, frame_dt)
+        trans_frac = params.transition / (params.transition + params.reveal)
+        return motion_total * trans_frac, motion_total * (1.0 - trans_frac), hold_d
+
+    if params.hold > 0:
+        timeline.append(dict(kind='sync', image=0, epoch=0,
+                             start=screen, end=screen + params.hold))
+        screen += params.hold
+
     for j, target in enumerate(mapped):
+        trans_d, rev_d, hold_d = step_durations(j)
         if j:
             duration, q = timing_parameters(
                 np.clip(target, 1e-12, 1-1e-12), phase, omega, initial, R0, reveal,
                 period_fraction, params.migration_cycles, inverse_angle, transmission)
-            add('migration', j, duration, params.transition, q)
-        add('reveal', j, reveal, params.reveal, np.zeros(shape))
+            add('migration', j, duration, trans_d, q)
+        add('reveal', j, reveal, rev_d, np.zeros(shape))
         formations.append(screen)
-        if params.hold:
+        if hold_d > 0:
             timeline.append(dict(kind='hold', image=j, epoch=len(epochs)-1,
-                                 start=screen, end=screen+params.hold))
-            screen += params.hold
+                                 start=screen, end=screen+hold_d))
+            screen += hold_d
     return Result(params, shape, R0, epochs, timeline, formations, mapped,
                   np.array(0.0), 1.0, time.perf_counter()-started)

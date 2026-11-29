@@ -26,6 +26,94 @@ html, body {
   overflow: hidden;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+}
+
+#top-nav-bar {
+  flex-shrink: 0;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  background: #070b1a;
+  border-bottom: 1px solid var(--border);
+  z-index: 30;
+}
+
+.nav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-tab {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nav-tab:hover {
+  color: var(--text);
+  background: rgba(76, 201, 240, 0.08);
+}
+
+.nav-tab.active {
+  color: var(--accent);
+  background: rgba(76, 201, 240, 0.14);
+  border-color: rgba(76, 201, 240, 0.4);
+}
+
+.sim-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sim-file-btn {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.sim-record-btn {
+  padding: 5px 12px;
+  font-size: 12px;
+  width: auto;
+}
+
+.sim-record-btn.recording {
+  background: #e11d48;
+  border-color: #fb7185;
+  color: #fff;
+}
+
+#simulator-view {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  background: #040712;
+}
+
+#sim-iframe {
+  border: 0;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  background: #040712;
+}
+
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -44,8 +132,9 @@ html, body {
 
 #app {
   display: flex;
-  height: 100vh;
-  width: 100vw;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
 }
 
 #stage-column {
@@ -576,11 +665,11 @@ html, body {
 .image-row img { width:42px; height:42px; object-fit:contain; background:#050814; border-radius:5px; }
 .image-row span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
 button:disabled { opacity:.35; cursor:default; }
-input[type=number] { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:6px; width:100%; }
+input[type=number], .timing-grid select { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:6px; width:100%; }
 #demo-count { width:60px; }
 .timing-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:12px; }
 .timing-grid label { font-size:10px; color:var(--muted); }
-.timing-grid input { margin-top:5px; }
+.timing-grid input, .timing-grid select { margin-top:5px; }
 #sequence-list { display:flex; overflow-x:auto; gap:7px; padding:12px 0 0; }
 .sequence-frame { flex-shrink:0; border:1px solid var(--border); border-radius:6px; background:var(--panel); color:var(--muted); padding:4px; cursor:pointer; font-size:10px; }
 .sequence-frame canvas { display:block; width:48px; height:48px; object-fit:contain; margin-bottom:3px; }

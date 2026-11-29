@@ -6,7 +6,7 @@ Only its old phase-offset solution is replaced by synchronised birth periods.
 """
 import time
 import numpy as np
-from .catalog import load_catalog
+from .catalog import load_catalog, map_image_to_planckian
 from .catalog_solver import DAY_SEC, TWO_PI, to_luminance, solve as solve_catalog_pair
 from .evolution import Result as EvolutionResult, solve_evolution
 from .optics import eclipse_invert, eclipse_transmission, eclipse_camera
@@ -47,10 +47,15 @@ def solve(images, params, catalog=None, legacy_catalog=None):
         raise ValueError('Images must be equally sized finite RGB arrays in [0,1]')
     cat=catalog or load_catalog()
     # Reuse compact-system filtering, uniqueness/multiplanet priorities and the
-    # catalogue's established period/optical matching, once per entire sequence.
+    # catalogue's established period/optical matching, once per entire sequence
+    # (period/frequency matching is independent of star rest colour).
     selected=solve_catalog_pair(images[0],images[min(1,len(images)-1)],params,cat)
     preferred=selected.omega/params.years_per_second
-    targets=[to_luminance(im) for im in images]
+    star_teff_rest=cat.teff[selected.star_idx]
+    mapped=[map_image_to_planckian(im,star_teff_rest) for im in images]
+    image_star_rgb=[m[0] for m in mapped]
+    image_teff_obs=[m[1] for m in mapped]
+    targets=[m[2] for m in mapped]
     def inverse(alpha,radius):
         return eclipse_invert(np.maximum(alpha,1e-12),radius,selected.rp_rs,params.eclipse_ratio,iters=32)
     fit_index, direct, fraction = match_fits(cat, selected)
@@ -58,8 +63,14 @@ def solve(images, params, catalog=None, legacy_catalog=None):
         return eclipse_transmission(theta, radius, selected.rp_rs, params.eclipse_ratio)
     evo=solve_evolution(targets,params,preferred,selected.a_rs,inverse,transmission,fraction)
     result=Result(**evo.__dict__)
-    for key in ('star_idx','planet_local','star_rgb','rp_rs','unique_stars'):
+    for key in ('star_idx','planet_local','rp_rs','unique_stars'):
         setattr(result,key,getattr(selected,key))
+    result.star_teff_rest=star_teff_rest
+    result.star_rgb_rest=selected.star_rgb
+    result.image_star_rgb=image_star_rgb
+    result.image_teff_obs=image_teff_obs
+    result.star_rgb=selected.star_rgb
+    result.orbit_dir=np.where(np.random.default_rng().integers(0,2,size=result.shape)==0,-1,1).astype(np.int8)
     result.fit_index, result.direct_fit = fit_index, direct
     result.period_fraction = fraction
     result.catalog_omega=preferred

@@ -7,6 +7,27 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <nav id="top-nav-bar" aria-label="Workspace switcher">
+    <div class="nav-tabs">
+      <button id="tab-orbit" class="nav-tab active" type="button">Orbit Pixels</button>
+      <button id="tab-sim" class="nav-tab" type="button">Simulator</button>
+    </div>
+    <div id="sim-toolbar" class="sim-toolbar hidden">
+      <label class="btn-small sim-file-btn" title="Load a local standalone HTML simulator">
+        Load HTML…
+        <input id="sim-file-input" type="file" accept=".html,.htm,text/html" hidden />
+      </label>
+      <button id="btn-sim-reload" class="btn-small" type="button" title="Reload simulator">↻ Reload</button>
+      <button id="btn-sim-record" class="btn-primary sim-record-btn" type="button">▶ Render &amp; Illustrate in Orbit Pixels</button>
+      <span id="sim-record-status" class="mono small muted"></span>
+      <a id="btn-sim-download" class="btn-small hidden" download="simulator_capture.webm">⬇ Save WebM</a>
+    </div>
+  </nav>
+
+  <section id="simulator-view" class="hidden" aria-label="Embedded HTML simulator">
+    <iframe id="sim-iframe" src="simulator.html" title="Python HTML Simulator" allow="fullscreen"></iframe>
+  </section>
+
   <div id="app">
     <main id="stage-column">
       <div id="viewport-wrap">
@@ -93,18 +114,18 @@
       <div class="panel-content">
         <section class="card">
           <h2>Your image sequence</h2>
-          <p class="small muted">Start in sync. Let time reveal greyscale images through the same real-star eclipse systems.</p>
+          <p class="small muted">Start in sync. Let time reveal colourful images via Doppler-shifted Planckian stars and perspective eclipses.</p>
           <label class="upload-box">
-            <input id="files-input" type="file" accept="image/png,.png" multiple />
-            <span class="upload-label">＋ Add PNG images</span>
-            <span class="upload-meta muted">Any number · reorder below · N×N Lanczos resize</span>
+            <input id="files-input" type="file" accept="image/png,.png,video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.gif" multiple />
+            <span class="upload-label">＋ Add PNG images or local video</span>
+            <span class="upload-meta muted">2, 3, 4+ PNGs or a local video · accelerates to 30/60 fps</span>
           </label>
           <div id="image-list"></div>
           <div id="upload-error" class="error-text hidden"></div>
 
           <div class="form-row">
             <label for="res-slider">Resolution: <strong id="res-val" class="mono">128</strong></label>
-            <input id="res-slider" type="range" min="16" max="128" step="16" value="128" />
+            <input id="res-slider" type="range" min="16" max="512" step="16" value="128" />
           </div>
 
           <div class="form-row">
@@ -116,6 +137,14 @@
             <label>Reveal (s)<input id="reveal-duration" type="number" min="0.1" step="0.5" value="15" /></label>
             <label>Fast-forward (s)<input id="transition-duration" type="number" min="0.1" step="0.5" value="5" /></label>
             <label>Hold (s)<input id="hold-duration" type="number" min="0" step="0.5" value="2.5" /></label>
+          </div>
+          <div class="timing-grid">
+            <label>Video FPS
+              <select id="video-fps">
+                <option value="30" selected>30 fps</option>
+                <option value="60">60 fps</option>
+              </select>
+            </label>
           </div>
           <div class="btn-row">
             <button id="btn-solve" class="btn-primary" disabled>Generate demo</button>
@@ -147,7 +176,7 @@
           <h2>A hypothetical future</h2>
           <p>NASA orbital periods guide the first reveal. For later images, the spread in transit times measured by Kepler sets a limit on each planet’s effective frequency change. The inspector identifies the observed planet used for that limit.</p>
           <p>The simulation assumes offsets within these bounds can persist over a much longer epoch than Kepler observed. The solver chooses a path and a shared elapsed time for each reveal. These paths are hypothetical.</p>
-          <p>Real stars retain their Planck colours. Images encode greyscale luminance through perspective eclipses. Real sibling planets remain visible on non-transiting sky-plane orbits.</p>
+          <p>Each star’s hue is shifted along a broadened Planckian locus via the relativistic Doppler effect while perspective eclipses control brightness. Click any pixel to inspect its relative speed and all real sibling planets and exomoons in 3D System View.</p>
         </section>
       </div>
     </aside>

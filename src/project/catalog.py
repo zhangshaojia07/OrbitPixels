@@ -166,7 +166,7 @@ def fetch_catalog(out_path: Path = DATA_PATH) -> dict:
 
 def planck_rgb_linear(teff) -> np.ndarray:
     """Compute pure physical Planck blackbody linear RGB for effective temperature(s) `teff` (K)."""
-    T = np.clip(np.asarray(teff, dtype=np.float64), 1500.0, 45000.0)
+    T = np.clip(np.asarray(teff, dtype=np.float64), 1000.0, 45000.0)
     lam = np.linspace(380.0, 730.0, 36) * 1e-9  # metres
     h_c_k = 0.0143877688  # h*c / k_B in m*K
     ex = np.clip(h_c_k / (lam * T[..., None]), 1e-6, 100.0)
@@ -188,6 +188,114 @@ def planck_rgb_linear(teff) -> np.ndarray:
     rgb = B @ W
     rgb = rgb / np.maximum(np.max(rgb, axis=-1, keepdims=True), 1e-12)
     return np.clip(rgb, 0.0, 1.0)
+
+
+C_LIGHT_KMS = 299_792.458
+
+
+def doppler_beta(teff_rest, teff_obs) -> np.ndarray:
+    """Relativistic radial velocity beta = v_r / c shifting a blackbody from teff_rest to teff_obs.
+
+    Positive beta means receding (redshift, T_obs < T_rest);
+    negative beta means approaching (blueshift, T_obs > T_rest).
+    """
+    tr = np.maximum(np.asarray(teff_rest, dtype=np.float64), 1.0)
+    to = np.maximum(np.asarray(teff_obs, dtype=np.float64), 1.0)
+    tr2 = tr * tr
+    to2 = to * to
+    return (tr2 - to2) / (tr2 + to2)
+
+
+def rgb_to_cie_uv(rgb_lin: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Convert linear sRGB (..., 3) to CIE 1976 (u', v') chromaticity."""
+    rgb = np.asarray(rgb_lin, dtype=np.float64)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    X = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b
+    Y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
+    Z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b
+    denom = np.maximum(X + 15.0 * Y + 3.0 * Z, 1e-12)
+    return (4.0 * X) / denom, (9.0 * Y) / denom
+
+
+@lru_cache(maxsize=1)
+def _planckian_uv_lut() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Cached 512-point log-spaced Planckian locus table in [1000 K, 45000 K]."""
+    log_t = np.linspace(np.log(1000.0), np.log(45000.0), 512)
+    teff = np.exp(log_t)
+    rgb = planck_rgb_linear(teff)
+    u, v = rgb_to_cie_uv(rgb)
+    return log_t, teff, u, v
+
+
+def map_image_to_planckian(
+    img_lin: np.ndarray,
+    rest_teff: np.ndarray,
+    broaden: float = 0.15,
+    white_lift: float = 0.62,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Map linear RGB image (H, W, 3) to a bright, gently tinted Planckian-locus star colour + occlusion.
+
+    No dithering is used. Every non-black pixel is projected onto its closest CIE (u', v')
+    Planckian blackbody temperature T_obs, softly broadened toward the target chromaticity,
+    lifted toward bright stellar white so stars stay luminous and less saturated, and paired
+    with the optimal eclipse transmission alpha in [0, 1].
+    """
+    rgb = np.clip(np.asarray(img_lin, dtype=np.float64), 0.0, 1.0)
+    H, W, _ = rgb.shape
+    N = H * W
+    flat = rgb.reshape(N, 3)
+    rest_flat = np.asarray(rest_teff, dtype=np.float64).reshape(N)
+
+    max_c = np.max(flat, axis=-1)
+    lit = max_c > 1e-4
+
+    log_t_lut, _, u_lut, v_lut = _planckian_uv_lut()
+    u_pix, v_pix = rgb_to_cie_uv(flat)
+
+    # Chunked nearest-neighbour lookup in CIE (u', v') to keep peak memory small
+    k_best = np.zeros(N, dtype=np.int32)
+    du_lut = u_lut[None, :]
+    dv_lut = v_lut[None, :]
+    chunk = 4096
+    for start in range(0, N, chunk):
+        end = min(N, start + chunk)
+        du = u_pix[start:end, None] - du_lut
+        dv = v_pix[start:end, None] - dv_lut
+        k_best[start:end] = np.argmin(du * du + dv * dv, axis=1)
+
+    # Smooth sub-bin parabolic refinement along log(T)
+    k_lo = np.maximum(k_best - 1, 0)
+    k_hi = np.minimum(k_best + 1, len(log_t_lut) - 1)
+    d_lo = (u_pix - u_lut[k_lo]) ** 2 + (v_pix - v_lut[k_lo]) ** 2
+    d_mid = (u_pix - u_lut[k_best]) ** 2 + (v_pix - v_lut[k_best]) ** 2
+    d_hi = (u_pix - u_lut[k_hi]) ** 2 + (v_pix - v_lut[k_hi]) ** 2
+    denom = d_lo - 2.0 * d_mid + d_hi
+    interior = (k_best > 0) & (k_best < len(log_t_lut) - 1) & (denom > 1e-18)
+    offset = np.where(interior, np.clip(0.5 * (d_lo - d_hi) / np.where(interior, denom, 1.0), -0.5, 0.5), 0.0)
+    step = log_t_lut[1] - log_t_lut[0]
+    t_target = np.where(lit, np.exp(log_t_lut[k_best] + offset * step), 6000.0)
+    t_target = np.clip(t_target, 1000.0, 45000.0)
+
+    # Probe assumes every star is 6000 K white and applies Doppler factor D = T_target / 6000,
+    # except each real NASA star actually has its own rest temperature T_rest -> natural colour noise!
+    doppler_factor = np.where(lit, t_target / 6000.0, 1.0)
+    teff_obs = np.clip(rest_flat * doppler_factor, 1000.0, 45000.0)
+
+    # Shifted Planckian blackbody RGB at T_obs, softly broadened and lifted toward bright stellar white
+    p_rgb = planck_rgb_linear(teff_obs)
+    c_norm = flat / np.maximum(max_c[:, None], 1e-12)
+    b = float(np.clip(broaden, 0.0, 1.0))
+    lift = float(np.clip(white_lift, 0.0, 0.85))
+    s_raw = (1.0 - b) * p_rgb + b * c_norm
+    s_rgb = s_raw / np.maximum(np.max(s_raw, axis=-1, keepdims=True), 1e-12)
+    s_rgb = (1.0 - lift) * s_rgb + lift
+    s_rgb = np.where(lit[:, None], np.clip(s_rgb, 0.0, 1.0), planck_rgb_linear(rest_flat))
+
+    # Optimal least-squares eclipse transmission alpha in [0, 1] matching alpha * s_rgb ~= flat
+    denom_s = np.maximum(np.sum(s_rgb * s_rgb, axis=-1), 1e-12)
+    alpha = np.where(lit, np.clip(np.sum(flat * s_rgb, axis=-1) / denom_s, 0.0, 1.0), 0.0)
+
+    return s_rgb.reshape(H, W, 3), teff_obs.reshape(H, W), alpha.reshape(H, W)
 
 
 def bucket_of_teff(teff) -> np.ndarray:
