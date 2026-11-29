@@ -248,8 +248,7 @@ function renderUploads() {
     }
     imageList.append(row);
   });
-  btnSolve.disabled=!chosen.length;
-  btnSolve.textContent=`Generate ${chosen.length || ''} image${chosen.length===1?'':'s'}`;
+  btnSolve.textContent=chosen.length ? `Generate ${chosen.length} image${chosen.length===1?'':'s'}` : 'Generate demo';
 }
 filesInput.addEventListener('change',()=>{
   uploadError.classList.add('hidden');
@@ -260,10 +259,11 @@ filesInput.addEventListener('change',()=>{
   filesInput.value='';renderUploads();
 });
 resSlider.addEventListener('input',()=>{resVal.textContent=resSlider.value;});
+resSlider.addEventListener('change',()=>generate());
 function showError(message) {uploadError.textContent=message;uploadError.classList.remove('hidden');}
 function setLoading(on,msg='Matching orbital phases within Kepler timing bounds…') {
   loadingText.textContent=msg;loadingOverlay.classList.toggle('hidden',!on);
-  btnDemo.disabled=on;btnSolve.disabled=on||!chosen.length;
+  btnDemo.disabled=on;btnSolve.disabled=on;resSlider.disabled=on;
 }
 function formOptions() {
   const fd=new FormData();fd.append('res',resSlider.value);fd.append('timelapse',String(getTimelapse()));
@@ -305,8 +305,7 @@ function renderStats(r) {
   statsGrid.replaceChildren();
   for(const [key,value] of rows){const a=document.createElement('div'),b=document.createElement('div');a.className='k';b.className='v';a.textContent=key;b.textContent=value;statsGrid.append(a,b);}
 }
-async function generate(demo=false) {
-  if(!demo&&!chosen.length)return;
+async function generate(demo=chosen.length===0) {
   uploadError.classList.add('hidden');setLoading(true);
   try {
     const fd=formOptions();
@@ -406,6 +405,7 @@ function frame(now) {
 }
 
 async function init() {
+  setLoading(true);
   try {
     const cfg=await(await fetch('/api/config')).json();catalogMeta=cfg.catalog;
     resSlider.value=cfg.default_res;resVal.textContent=cfg.default_res;
@@ -414,7 +414,7 @@ async function init() {
   }catch(e){showError(e.message);}
   const rays=document.getElementById('warp-rays');
   for(let i=0;i<40;i++){const ray=document.createElement('i');ray.style.setProperty('--angle',`${i*137.508}deg`);ray.style.setProperty('--delay',`${-i*.13}s`);rays.append(ray);}
-  requestAnimationFrame(frame);await generate(true);
+  requestAnimationFrame(frame);await generate();
 }
 tlSlider.addEventListener('input',()=>{tlVal.textContent=`${getTimelapse()}×`;});
 init();

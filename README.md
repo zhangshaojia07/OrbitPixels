@@ -23,7 +23,7 @@ open -a Safari http://127.0.0.1:8001/
 
 The first installation may need internet access. The catalogue, timing fits, demo images and Three.js assets are bundled. On future starts, activate the same environment and run the final server command. If Safari cannot connect, check that the terminal reports Uvicorn running on the same address. A live backend responds to `curl -fsS http://127.0.0.1:8001/api/config` with catalogue counts.
 
-Choose **Add PNG images**, arrange the list, select the resolution and click **Generate images**. The demo uses the two bundled images in alternation. Use the numbered thumbnails to seek to formations. Hover over a pixel for its timing source and frequency graph. Click a pixel to enter its real system, use **Tilt 3D** to orbit, and press **Esc** to return. Reveal, fast-forward and hold durations are in screen seconds. The hold pauses the shared physical clock.
+Change **Resolution** to regenerate the sequence. An empty upload list uses the two bundled demo images. To use your own, choose **Add PNG images**, arrange the list and click **Generate**. Use the numbered thumbnails to seek to formations. Hover over a pixel for its timing source and frequency graph. Click a pixel to enter its real system, use **Tilt 3D** to orbit, and press **Esc** to return. Reveal, fast-forward and hold durations are in screen seconds. The hold pauses the shared physical clock.
 
 ## What the data determines
 

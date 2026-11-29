@@ -53,13 +53,22 @@ with sync_playwright() as pw:
     page.wait_for_function("document.querySelector('#evolution-status').textContent==='Image 2 formed'")
     assert 'Unique real hosts' in page.locator('#stats-grid').inner_text()
 
+    resolution = page.locator('#res-slider')
+    demo_size = 32 if resolution.input_value() == '48' else 48
+    assert page.locator('#btn-solve').inner_text() == 'Generate demo'
+    with page.expect_response(lambda res: res.url == base + '/api/solve-demo') as resized:
+        resolution.fill(str(demo_size))
+    assert resized.value.status == 200
+    assert resized.value.json()['report']['shape'] == [demo_size, demo_size]
+    page.wait_for_function("size => document.querySelector('.sequence-frame canvas').width === size", arg=demo_size)
+
     files, targets = png_inputs(16)
     page.locator('#files-input').set_input_files(files)
-    page.locator('#res-slider').fill('16')
     with page.expect_response(lambda res: res.url == base + '/api/solve') as upload:
-        page.locator('#btn-solve').click()
+        resolution.fill('16')
     assert upload.value.status == 200
     data = upload.value.json()
+    assert data['report']['shape'] == [16, 16]
     page.wait_for_function("document.querySelectorAll('.sequence-frame').length===3")
     page.locator('#sequence-list button').nth(2).click()
     page.wait_for_function("document.querySelector('#evolution-status').textContent==='Image 3 formed'")
@@ -111,6 +120,12 @@ with sync_playwright() as pw:
     page.wait_for_timeout(1000)
     page.keyboard.press('Escape')
     page.wait_for_function("document.querySelector('#mode-pill').textContent.startsWith('Image View')")
+    for f in files:
+        page.get_by_role('button', name='Remove image: ' + f['name']).click()
+    with page.expect_response(lambda res: res.url == base + '/api/solve-demo') as fallback:
+        page.get_by_role('button', name='Generate demo').click()
+    assert fallback.value.json()['report']['image_count'] == 2
+    page.wait_for_function("document.querySelectorAll('.sequence-frame').length===2")
     assert not errors,errors
-    print('Three PNG uploads, formation seeking, WebGL readback, NASA/timing inspector and 3D controls passed.')
+    print('Demo resizing, upload resizing, WebGL readback, 3D inspector and fallback after last removal passed.')
     browser.close()
