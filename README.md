@@ -2,6 +2,12 @@
 
 Each pixel shows a star, an encoding planet and any known siblings drawn from the bundled NASA catalogue. All planets begin at the same angle. Slightly different eclipse phases reveal the luminance of each uploaded PNG. Kepler transit timing measurements constrain how the encoding planets can drift during subsequent reveals.
 
+## Demo Video
+
+[![Orbit Pixels Demo Video](https://img.youtube.com/vi/FZToccE0Sis/maxresdefault.jpg)](https://www.youtube.com/watch?v=FZToccE0Sis)
+
+▶ **[Watch the demo on YouTube](https://www.youtube.com/watch?v=FZToccE0Sis)**
+
 ## Quick Start
 
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/). From the repository root:
