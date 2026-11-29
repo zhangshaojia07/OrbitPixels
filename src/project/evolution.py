@@ -73,13 +73,19 @@ class Result:
 def _step_durations(params: Params, j: int) -> tuple[float, float, float]:
     """Screen durations (transition, reveal, hold) for image index j.
 
-    Image 0 and Image 1 use full durations; subsequent images accelerate
-    geometrically until reaching smooth video playback at params.video_fps.
+    When params.direct_video is True (e.g. simulator video renders), skips the
+    slow accelerating intro and plays directly from frame 0 at params.video_fps.
+    Otherwise, Image 0 and Image 1 use full durations and subsequent images
+    accelerate geometrically until reaching smooth playback at params.video_fps.
     """
+    frame_dt = 1.0 / params.video_fps
+    if params.direct_video:
+        if j == 0:
+            return 0.0, frame_dt, 0.0
+        return 0.5 * frame_dt, 0.5 * frame_dt, 0.0
     if j <= 1:
         return params.transition, params.reveal, params.hold
     scale = params.accel_decay ** (j - 1)
-    frame_dt = 1.0 / params.video_fps
     raw_trans = params.transition * scale
     raw_rev = params.reveal * scale
     raw_hold = params.hold * scale
@@ -743,7 +749,7 @@ def solve_propulsion_evolution(
             years += dur_yr
             screen += screen_duration
 
-        if params.hold > 0:
+        if params.hold > 0 and not params.direct_video:
             timeline.append(dict(kind='sync', image=0, epoch=0, start=screen, end=screen + params.hold))
             screen += params.hold
 
@@ -950,7 +956,7 @@ def solve_evolution(targets, params, preferred, R0, inverse_angle, transmission,
         years += duration
         screen += screen_duration
 
-    if params.hold > 0:
+    if params.hold > 0 and not params.direct_video:
         timeline.append(dict(kind='sync', image=0, epoch=0,
                              start=screen, end=screen + params.hold))
         screen += params.hold

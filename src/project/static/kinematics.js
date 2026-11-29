@@ -474,7 +474,8 @@ export function clockAt(data, t) {
   let epochIdx = segment.epoch;
   let epoch = data.epochs[epochIdx];
   const span = Math.max(1e-12, segment.end - segment.start);
-  if (segment.kind !== 'sync' && segment.kind !== 'hold' && span < 0.25) {
+  const isDirect = Boolean(data.params?.direct_video);
+  if (segment.kind !== 'sync' && segment.kind !== 'hold' && (isDirect || span < 0.25)) {
     const dispJ = segment.kind === 'migration' ? Math.max(0, segment.image - 1) : segment.image;
     epochIdx = Math.min(2 * dispJ, data.epochs.length - 1);
     epoch = data.epochs[epochIdx];
@@ -655,9 +656,10 @@ export function dopplerBlendAt(data, t) {
   const j = seg.image;
   const span = Math.max(1e-12, seg.end - seg.start);
 
+  const isDirect = Boolean(data.params?.direct_video);
   if (kind === 'sync') return { mode: 'rest', image: 0, prevImage: 0, w: 0, key: 'rest' };
-  if (kind === 'hold' || span < 0.25 || (kind === 'reveal' && c.u >= 1 - 1e-6)) {
-    const dispJ = (kind === 'migration' && span < 0.25) ? Math.max(0, j - 1) : j;
+  if (kind === 'hold' || isDirect || span < 0.25 || (kind === 'reveal' && c.u >= 1 - 1e-6)) {
+    const dispJ = (kind === 'migration' && (isDirect || span < 0.25)) ? Math.max(0, j - 1) : j;
     return { mode: 'target', image: dispJ, prevImage: dispJ, w: 1, key: `t:${dispJ}:1` };
   }
   return { mode: 'rest', image: j, prevImage: j, w: 0, key: 'rest' };

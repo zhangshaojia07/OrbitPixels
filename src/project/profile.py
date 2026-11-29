@@ -113,11 +113,12 @@ def clock_at(result, screen_time):
     segment = result.timeline[i]
     epoch = result.epochs[segment['epoch']]
     span = max(segment['end'] - segment['start'], 1e-12)
+    is_direct = bool(getattr(result.params, 'direct_video', False))
     if segment['kind'] == 'sync':
         u = 0.0
     elif segment['kind'] == 'hold':
         u = 1.0
-    elif span < 0.25:
+    elif is_direct or span < 0.25:
         # Video-rate playback: snap directly to the formed frame (no mid-orbit flashing)
         disp_j = max(0, int(segment['image']) - 1) if segment['kind'] == 'migration' else int(segment['image'])
         reveal_idx = min(2 * disp_j, len(result.epochs) - 1)
@@ -126,7 +127,7 @@ def clock_at(result, screen_time):
     else:
         u = (t - segment['start']) / span
     u = float(np.clip(u, 0, 1))
-    if segment['kind'] == 'migration' and span >= 0.25:
+    if segment['kind'] == 'migration' and not is_direct and span >= 0.25:
         u = u**3 * (10 + u * (-15 + 6 * u))
     years = epoch.years_start + u * epoch.duration_years
     return segment, epoch, u, years

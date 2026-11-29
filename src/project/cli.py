@@ -210,6 +210,7 @@ def _cmd_prebuild(args):
                     transition=args.transition,
                     hold=args.hold,
                     video_fps=args.video_fps,
+                    direct_video=(kind == "simulator"),
                     propulsion_mode=mode,
                 )
                 key = compute_cache_key(src_hash, res_px, p, max_frames=args.max_frames, count=count)

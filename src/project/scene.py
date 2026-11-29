@@ -34,6 +34,7 @@ class Params:
     migration_cycles: float = 1.0
     video_fps: float = 30.0
     accel_decay: float = 0.42
+    direct_video: bool = False  # True: play video directly from frame 0 at video_fps (no accelerating intro)
 
     # Observation-satellite propulsion model ("thruster" | "solar_sail" | "kepler_ttv")
     propulsion_mode: str = "thruster"

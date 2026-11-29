@@ -18,7 +18,6 @@ aside input[type=range]{display:block;width:100%;margin:.5rem 0 .2rem;accent-col
 .sequenceTools button{padding:.29rem .4rem;font-size:.78rem}
 #addLayer{background:#e2ebd9;border-color:#adc1a2}
 
-#trackPlanet{font:inherit;color:inherit;background:#1c2934;border:1px solid #41515b;border-radius:5px;padding:.35em .6em;width:6em;}
 </style><link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="slider.css"><script src="slider.js" defer></script>
 <script>if(window.parent!==window)document.documentElement.classList.add('embedded')</script>
 <style id="glass-theme">
@@ -60,7 +59,7 @@ html.embedded .stage canvas{max-height:58vh}
 
 /* type roles: Bricolage Grotesque for headings, Geist Mono for figures */
 h1,h2{font-family:'Bricolage Grotesque','Geist',sans-serif!important;font-weight:700}
-.modes>span,#badge,.stage #badge,.layer .time,.srow strong,aside .setting output,#timing,#layerCount,.tools output,.footer,#trackPlanet,button.srow,.hdrRight,.switch+output{font-family:'Geist Mono',ui-monospace,Consolas,monospace!important}
+.modes>span,#badge,.stage #badge,.layer .time,.srow strong,aside .setting output,#timing,#layerCount,.tools output,.footer,button.srow,.hdrRight,.switch+output{font-family:'Geist Mono',ui-monospace,Consolas,monospace!important}
 .wake{--wk-fill:#e9ecf8;--wk-track:rgba(255,255,255,.16);--wk-crest:#b3a6ff;--wk-h:26px}
 .tools .wake{flex:1;min-width:90px;--wk-h:20px}
 aside .wake{margin:.5rem 0 .2rem}
@@ -103,7 +102,7 @@ aside .wake{margin:.5rem 0 .2rem}
 <div class="setting"><span>Reveal timing</span><span id="timing">Automatic</span></div>
 <button id="solve" class="primary">Solve paths <span aria-hidden="true">✦</span></button><button id="cancel" hidden>Cancel fit</button>
 <p class="note" id="message" aria-live="polite">Select a layer to draw or replace a sketch.</p>
-<section id="report" hidden><div class="rule"></div><div class="setting"><label for="trackPlanet">Track a planet</label><input id="trackPlanet" type="number" value="1" min="0" max="8192" step="1" title="Planet ID, or 0 to turn tracking off"></div><label class="switch"><input id="chord" type="checkbox"> Show tracked planet’s chord</label><h2>Fit by reveal</h2><p class="minor" id="populationFit"></p><p class="minor">The longest gap is measured along a stroke. Highlight gaps to see the uncovered stretches in pink.</p><div id="scoreList"></div><p class="minor" id="coverage" aria-live="polite"></p><p class="minor" id="fitMasses"></p><button id="renderVideo" class="primary" style="margin-top:.65rem">Render video <span aria-hidden="true">▶</span></button><button id="exportRun">Export trajectories</button></section>
+<section id="report" hidden><div class="rule"></div><h2>Fit by reveal</h2><p class="minor" id="populationFit"></p><p class="minor">The longest gap is measured along a stroke. Highlight gaps to see the uncovered stretches in pink.</p><div id="scoreList"></div><p class="minor" id="coverage" aria-live="polite"></p><p class="minor" id="fitMasses"></p><button id="renderVideo" class="primary" style="margin-top:.65rem">Render video <span aria-hidden="true">▶</span></button><button id="exportRun">Export trajectories</button></section>
 </aside>
 </div>
 <div class="footer"><span>2D mutual gravity</span><span>Same planets · fixed camera</span></div>
@@ -2380,23 +2379,6 @@ function draw(){
       ctx.restore();
     }
     if(pos&&$('heads').checked){ctx.fillStyle='#aedcd7';for(const p of pos){ctx.beginPath();ctx.arc(p[0],p[1],2*size,0,2*Math.PI);ctx.fill();}}
-    const tracked=Number($('trackPlanet').value)-1;
-    if(Number.isInteger(tracked)&&tracked>=0&&tracked<result.bodyCount){
-      if($('chord').checked&&frame>oldest){
-        const startFrame=Math.max(0,frame-result.trailSteps),a=planetAt(result,startFrame,tracked),b=planetAt(result,frame,tracked);
-        ctx.save();ctx.strokeStyle='#ffe4c8';ctx.lineWidth=1.3*size;ctx.setLineDash([3*size,3*size]);
-        ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke();ctx.restore();
-      }
-      ctx.strokeStyle='#ffa75f';ctx.lineWidth=3.2*size;ctx.beginPath();
-      for(let j=Math.max(1,oldest);j<=frame;j++){
-        const p=planetAt(result,j-1,tracked),q=planetAt(result,j,tracked),t0=result.times[j-1],t1=result.times[j];
-        const f=Math.max(0,(start-t0)/(t1-t0));if(f>=1)continue;
-        ctx.moveTo(p[0]+f*(q[0]-p[0]),p[1]+f*(q[1]-p[1]));ctx.lineTo(...q);
-      }
-      ctx.stroke();const [x,y]=planetAt(result,frame,tracked);ctx.fillStyle='#ffc78a';ctx.beginPath();ctx.arc(x,y,3.1*size,0,2*Math.PI);ctx.fill();
-      ctx.font='bold '+(10*size)+'px sans-serif';ctx.fillText('#'+result.bodyIds[tracked],x+6*size,y-5*size);
-    }
-
   }
   $('badge').textContent=mode==='draw'?nameOf(active)+' layer':currentReveal()>=0?nameOf(currentReveal())+' reveal':frame<result.revealFrames[0]?'Building trails':'In motion';
 }
@@ -2413,8 +2395,6 @@ function thumbs(){
     };wrap.append(b);}
 }
 function refresh(){
-  const tracker=$('trackPlanet');
-  if(result){tracker.max=result.bodyCount;tracker.value=Math.max(0,Math.min(Number(tracker.value),result.bodyCount));}
   updateSettingsLabels();
   const sim=mode==='sim';$('drawMode').classList.toggle('active',!sim);$('simMode').classList.toggle('active',sim);
   $('drawMode').setAttribute('aria-pressed',String(!sim));$('simMode').setAttribute('aria-pressed',String(sim));
@@ -2664,14 +2644,19 @@ for(const id of ['gravityStrength','trailLength','tangentWeight','massBand','cou
     saveDraft();refresh();note('Settings changed. Solve to update the trajectory.');
   };
 }
-$('trackPlanet').oninput=draw;
-$('showGaps').onchange=$('chord').onchange=$('trackPlanet').onchange=$('ghost').onchange=$('heads').onchange=$('guides').onchange=draw;
+$('showGaps').onchange=$('ghost').onchange=$('heads').onchange=$('guides').onchange=draw;
 $('drawMode').onclick=()=>{mode='draw';stopPlay();refresh();};$('simMode').onclick=()=>{if(result){mode='sim';refresh();}};
 $('scrub').oninput=e=>{stopPlay();setFrame(+e.target.value);};
+const TARGET_SIM_DURATION_MS=30000;
+const REVEAL_HOLD_MS=1200;
+function simStepMs(totalSteps,revealCount,holdMs=REVEAL_HOLD_MS,durationMs=TARGET_SIM_DURATION_MS){
+  return Math.max(30,(durationMs-revealCount*holdMs)/Math.max(1,totalSteps));
+}
 function animate(t){
   if(!playing||!result)return;
   if(!lastPlay)lastPlay=t;
-  const hold=result.revealFrames.includes(frame)?850:27;
+  const stepMs=simStepMs(endFrame(),result.revealFrames.length,REVEAL_HOLD_MS,TARGET_SIM_DURATION_MS);
+  const hold=result.revealFrames.includes(frame)?REVEAL_HOLD_MS:stepMs;
   if(t-lastPlay<hold){requestAnimationFrame(animate);return;}
   const next=Math.min(endFrame(),frame+1);setFrame(next);lastPlay=t;
   if(next===endFrame()){stopPlay();return;}requestAnimationFrame(animate);
@@ -2699,7 +2684,7 @@ $('exportRun').onclick=async()=>{
   }finally{$('exportRun').disabled=false;}
 };
 let renderingVideo=false;
-window.orbitStudioRender=async function orbitStudioRender({fps=30,holdMs=450,onProgress}={}){
+window.orbitStudioRender=async function orbitStudioRender({fps=30,durationMs=TARGET_SIM_DURATION_MS,holdMs=REVEAL_HOLD_MS,onProgress}={}){
   if(!result)throw new Error('Solve paths first before rendering.');
   if(renderingVideo)throw new Error('Render already in progress.');
   if(typeof canvas.captureStream!=='function'||typeof MediaRecorder==='undefined'){
@@ -2712,6 +2697,7 @@ window.orbitStudioRender=async function orbitStudioRender({fps=30,holdMs=450,onP
   $('statusOverlay').hidden=false;
   const total=endFrame();
   const frameMs=1000/Math.max(10,Math.min(60,Number(fps)||30));
+  const stepMs=Math.max(frameMs,simStepMs(total,result.revealFrames.length,holdMs,durationMs));
   const mimes=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
   const mimeType=mimes.find(m=>MediaRecorder.isTypeSupported(m))||'';
   const stream=canvas.captureStream(fps);
@@ -2729,7 +2715,7 @@ window.orbitStudioRender=async function orbitStudioRender({fps=30,holdMs=450,onP
       const pct=Math.round((f/Math.max(1,total))*100);
       $('statusOverlay').textContent=`Rendering video · ${f} / ${total} (${pct}%)`;
       onProgress?.(f,total);
-      const waitMs=result.revealFrames.includes(f)?Math.max(frameMs,holdMs):frameMs;
+      const waitMs=result.revealFrames.includes(f)?Math.max(stepMs,holdMs):stepMs;
       await new Promise(r=>setTimeout(r,waitMs));
     }
     rec.stop();
@@ -2746,7 +2732,7 @@ window.orbitStudioRender=async function orbitStudioRender({fps=30,holdMs=450,onP
 };
 $('renderVideo').onclick=async()=>{
   try{
-    const blob=await window.orbitStudioRender({fps:30,holdMs:450});
+    const blob=await window.orbitStudioRender({fps:30,durationMs:TARGET_SIM_DURATION_MS,holdMs:REVEAL_HOLD_MS});
     if(window.parent&&window.parent!==window){
       window.parent.postMessage({type:'orbit-studio-video',blob,filename:'orbit-studio-render.webm'},'*');
     }else{

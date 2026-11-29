@@ -402,6 +402,7 @@ if (quickDemoSelect) {
 const VIDEO_RE = /\.(mp4|mov|webm|mkv|avi|m4v|gif)$/i;
 const chosen = [];
 let chosenVideo = null;
+let chosenVideoIsSimulator = false;
 function renderUploads() {
   imageList.replaceChildren();
   if (chosenVideo) {
@@ -410,7 +411,7 @@ function renderUploads() {
     label.textContent = `🎬 ${chosenVideo.name} (local video)`;
     const b = document.createElement('button'); b.className = 'btn-small'; b.textContent = '×';
     b.title = 'Remove video'; b.setAttribute('aria-label', `Remove video: ${chosenVideo.name}`);
-    b.onclick = () => { chosenVideo = null; renderUploads(); };
+    b.onclick = () => { chosenVideo = null; chosenVideoIsSimulator = false; renderUploads(); };
     row.append(label, b);
     imageList.append(row);
     btnSolve.textContent = 'Generate from video';
@@ -444,10 +445,12 @@ filesInput.addEventListener('change', () => {
       for (const e of chosen) URL.revokeObjectURL(e.url);
       chosen.length = 0;
       chosenVideo = file;
+      chosenVideoIsSimulator = false;
       break;
     }
     if (!/\.png$/i.test(file.name)) { showError('Please choose PNG images or a local video file (.mp4, .mov, .webm, .mkv, .gif).'); continue; }
     chosenVideo = null;
+    chosenVideoIsSimulator = false;
     chosen.push({ file, url: URL.createObjectURL(file) });
   }
   filesInput.value = ''; renderUploads();
@@ -606,7 +609,10 @@ async function generate(demo = false) {
       fd.append('count', document.getElementById('demo-count').value);
     } else if (chosenVideo || useDefaultVideo) {
       endpoint = '/api/solve-video';
-      if (chosenVideo) fd.append('video', chosenVideo);
+      if (chosenVideo) {
+        fd.append('video', chosenVideo);
+        if (chosenVideoIsSimulator) fd.append('direct_video', 'true');
+      }
     } else {
       chosen.forEach((e) => fd.append('images', e.file));
     }
@@ -714,7 +720,7 @@ function updateEvolution(t) {
   const c = clockAt(appData, t), s = c.segment, e = c.epoch, j = s.image;
   const segDur = s.end - s.start;
   const totalImages = appData.report.image_count;
-  const videoMode = segDur < 0.25 && totalImages > 2 && s.kind !== 'sync' && s.kind !== 'hold';
+  const videoMode = (Boolean(appData.params.direct_video) || segDur < 0.25) && totalImages > 2 && s.kind !== 'sync' && s.kind !== 'hold';
   const warp = s.kind === 'migration' && !videoMode;
   document.getElementById('viewport-wrap').classList.remove('migrating');
   document.getElementById('viewport-wrap').classList.toggle('time-paused', !player.playing);
@@ -938,6 +944,7 @@ async function handoffSimVideo(blob, filename = 'simulator_capture.webm') {
   for (const e of chosen) URL.revokeObjectURL(e.url);
   chosen.length = 0;
   chosenVideo = videoFile;
+  chosenVideoIsSimulator = true;
   renderUploads();
   simRecordStatus.textContent = `Rendered ${(blob.size / 1024).toFixed(0)} KB · solving & caching…`;
   setWorkspace('orbit');
@@ -965,7 +972,8 @@ async function startSimRecording() {
     try {
       const blob = await renderFn({
         fps,
-        holdMs: 450,
+        durationMs: 30000,
+        holdMs: 1200,
         onProgress: (f, total) => {
           simRecordStatus.textContent = `Rendering · ${f} / ${total}`;
         },

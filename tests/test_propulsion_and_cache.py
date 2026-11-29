@@ -223,3 +223,18 @@ def test_binary_cache_and_api_demo_store(tmp_path):
     d_resp = client.delete(f"/api/demos/{demo_id}")
     assert d_resp.status_code == 200
     assert get_bundle_path(demo_id, tmp_path) is None
+
+
+def test_direct_video_skips_accelerating_intro():
+    rng = np.random.default_rng(77)
+    imgs = [rng.uniform(0.1, 0.9, size=(3, 3, 3)) for _ in range(8)]
+    cat = load_catalog()
+    res = solve(imgs, Params(propulsion_mode="thruster", video_fps=30.0, direct_video=True), cat)
+
+    # No initial sync hold, exact 1/30 s per frame from frame 0 through the last frame
+    assert all(seg["kind"] not in ("sync", "hold") for seg in res.timeline)
+    np.testing.assert_allclose(res.duration, len(imgs) / 30.0, rtol=1e-9)
+    np.testing.assert_allclose(res.formation_times, [(j + 1) / 30.0 for j in range(len(imgs))], rtol=1e-9)
+    for t, target in zip(res.formation_times, res.targets):
+        np.testing.assert_allclose(brightness_at(res, t), target, atol=2e-6)
+

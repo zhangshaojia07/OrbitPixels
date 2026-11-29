@@ -390,6 +390,7 @@ def create_app(default_params: Params, default_res: int = 128, demos_dir: Path =
         hold: float | None = Form(None),
         video_fps: float = Form(30.0),
         max_frames: int | None = Form(None),
+        direct_video: bool | None = Form(None),
         propulsion_mode: str | None = Form(None),
         sail_area_m2: float | None = Form(None),
         sail_mass_kg: float | None = Form(None),
@@ -427,10 +428,11 @@ def create_app(default_params: Params, default_res: int = 128, demos_dir: Path =
                 label = demo_name or "Default Video (output.mp4)"
                 source_kind = "default_video"
 
+            use_direct_video = direct_video if direct_video is not None else (source_kind == "simulator")
             p = _override_params(
                 default_params,
                 timelapse=timelapse, reveal=reveal, transition=transition, hold=hold,
-                video_fps=video_fps, propulsion_mode=propulsion_mode,
+                video_fps=video_fps, direct_video=use_direct_video, propulsion_mode=propulsion_mode,
                 sail_area_m2=sail_area_m2, sail_mass_kg=sail_mass_kg, sail_turn_rate_deg_s=sail_turn_rate_deg_s,
                 thruster_max_n=thruster_max_n, thruster_isp_s=thruster_isp_s,
                 thruster_avail_power_kw=thruster_avail_power_kw,

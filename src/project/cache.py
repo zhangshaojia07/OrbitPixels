@@ -81,6 +81,7 @@ def compute_cache_key(
         "transition": round(float(params.transition), 6),
         "hold": round(float(params.hold), 6),
         "video_fps": round(float(params.video_fps), 6),
+        "direct_video": bool(params.direct_video),
         "migration_cycles": round(float(params.migration_cycles), 6),
         "eclipse_ratio": round(float(params.eclipse_ratio), 6),
         "sail_area_m2": round(float(params.sail_area_m2), 6),

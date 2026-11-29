@@ -38,10 +38,11 @@ def star_rgb_at(result, t):
     j = int(seg['image'])
     span = max(1e-12, float(seg['end'] - seg['start']))
 
+    is_direct = bool(getattr(result.params, 'direct_video', False))
     if kind == 'sync':
         return rest
-    if kind == 'hold' or span < 0.25 or (kind == 'reveal' and u >= 1.0 - 1e-6):
-        disp_j = max(0, j - 1) if (kind == 'migration' and span < 0.25) else j
+    if kind == 'hold' or is_direct or span < 0.25 or (kind == 'reveal' and u >= 1.0 - 1e-6):
+        disp_j = max(0, j - 1) if (kind == 'migration' and (is_direct or span < 0.25)) else j
         return result.image_star_rgb[disp_j]
     return rest
 
