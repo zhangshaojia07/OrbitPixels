@@ -1,8 +1,8 @@
 # AGENTS.md — Guide for AI Coding Agents
 
 ## Branches
-- **`real-stars` (active):** Real NASA stars & exoplanets, constant real-time-lapse orbital speeds, solar-eclipse perspective ray-tracing, realistic procedural stars/planets, sibling planets & exomoons, greyscale luminance assembly with Lanczos `N×N` resize.
-- **`main` (`f0652ea`):** Preserved checkpoint of the earlier 3-glass-planet (`!R`, `!G`, `!B`) C² velocity-profile version. Do not overwrite or rebase `main` unless asked.
+- **`main` (active):** Real NASA stars & exoplanets, Kepler TTV-constrained multi-image orbital evolution, solar-eclipse perspective ray-tracing, realistic procedural stars/corona/solar wind & planets, sibling planets & exomoons, greyscale luminance assembly with Lanczos `N×N` resize.
+- **`RGB-stars` (`f0652ea`):** Preserved reference checkpoint of the earlier 3-glass-planet (`!R`, `!G`, `!B`) C² velocity-profile version. Do not overwrite or rebase `RGB-stars` unless asked.
 
 ## Quick Commands
 ```bash

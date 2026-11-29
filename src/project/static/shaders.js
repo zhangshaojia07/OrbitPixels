@@ -89,18 +89,44 @@ float hitSphere(vec3 ro, vec3 rd, vec3 center, float radius) {
 }
 
 vec3 shadeStar(vec3 n, vec3 viewDir, vec3 starRgb, float seed, bool detailed) {
-  float mu = max(dot(n, viewDir), 0.0);
+  float mu = clamp(dot(n, viewDir), 0.0, 1.0);
   float om = 1.0 - mu;
   float limb = 1.0 - 0.34 * om - 0.20 * om * om;
-  float gran = 1.0;
-  if (detailed) {
-    vec3 q = n * 6.5 + vec3(seed * 23.0, u_t * 0.04, seed * 11.0);
-    float g = fbm(q);
-    float spot = smoothstep(0.18, 0.27, fbm(n * 3.0 + vec3(seed * 41.0, 0.0, u_t * 0.015)));
-    gran = (0.86 + 0.28 * g) * mix(0.45, 1.0, spot);
+  if (!detailed) {
+    vec3 coreCol = mix(starRgb, vec3(1.0), 0.20 * mu * mu);
+    return coreCol * limb;
   }
-  vec3 coreCol = mix(starRgb, vec3(1.0), 0.20 * mu * mu);
-  return coreCol * limb * gran;
+
+  // Domain-warped multi-scale cellular plasma granulation
+  vec3 drift = vec3(seed * 23.0, u_t * 0.035, seed * 11.0);
+  vec3 w = vec3(
+    fbm(n * 4.8 + drift),
+    fbm(n * 4.8 + drift + vec3(5.2, 1.3, 2.8)),
+    fbm(n * 4.8 + drift + vec3(2.1, 6.7, 4.4))
+  );
+  vec3 p = n + (w - 0.5) * 0.20;
+
+  float c1 = 1.0 - abs(noise3(p * 16.0 + drift * 0.65) * 2.0 - 1.0);
+  float c2 = 1.0 - abs(noise3(p * 34.0 - drift * 1.05) * 2.0 - 1.0);
+  float fine = noise3(p * 56.0 + vec3(0.0, u_t * 0.075, 0.0));
+  float cells = c1 * 0.52 + c2 * 0.33 + fine * 0.15;
+
+  float granules = smoothstep(0.28, 0.88, cells);
+  float filaments = pow(clamp(c1 * c2, 0.0, 1.0), 2.1);
+  float spot = smoothstep(0.16, 0.27, fbm(n * 3.4 + vec3(seed * 41.0, 0.0, u_t * 0.012)));
+
+  // Saturated deeper intergranular lanes + incandescent hot plasma filaments
+  vec3 darkCol = pow(max(starRgb, vec3(0.001)), vec3(1.65)) * 0.42;
+  vec3 midCol = starRgb * 0.96;
+  vec3 hotCol = mix(starRgb, vec3(1.0), 0.72);
+
+  vec3 surf = mix(darkCol, midCol, granules);
+  surf = mix(surf, hotCol, clamp(filaments * 1.3 + smoothstep(0.76, 0.96, cells) * 0.42, 0.0, 1.0));
+  surf *= mix(0.35, 1.0, spot);
+
+  // Subtle incandescent chromospheric rim at the limb
+  float chromo = pow(om, 3.2) * 0.34;
+  return surf * limb + mix(starRgb, vec3(1.0), 0.35) * chromo;
 }
 
 vec3 shadePlanet(vec3 hitPos, vec3 n, vec3 viewDir, vec3 starRgb, float ptype, float teqNorm, float seed, bool detailed) {
@@ -172,8 +198,15 @@ vec3 traceRay(vec2 p, vec3 ro, float tanHalf, vec3 pPos, float rp, vec3 sPos, fl
   vec3 col = u_bg;
   if (detailed) {
     float r = length(p);
-    float corona = exp(-max(r - 1.0, 0.0) * 5.5) * 0.28;
-    col += starRgb * corona;
+    float d = max(r - 1.0, 0.0);
+    float ang = atan(p.y, p.x);
+    vec3 rayDir = vec3(cos(ang), sin(ang), 0.0);
+    float rays = fbm(rayDir * 4.5 + vec3(seed * 19.0, 0.0, r * 1.8 - u_t * 0.22));
+    float wind = noise3(rayDir * 11.0 + vec3(seed * 31.0, r * 3.2 - u_t * 0.55, 0.0));
+    float innerCorona = exp(-d * 7.5) * (0.45 + 0.28 * rays);
+    float streamers = exp(-d * 2.8) * (0.12 + 0.26 * pow(max(rays, 0.0), 1.6)) * (0.7 + 0.6 * wind);
+    vec3 coronaCol = mix(starRgb, vec3(1.0), exp(-d * 10.0) * 0.50);
+    col += coronaCol * (innerCorona + streamers);
   }
   return col;
 }

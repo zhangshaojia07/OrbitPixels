@@ -16,9 +16,11 @@ const ORBIT_FOV = 42.0;
 
 const STAR_VERT = `
 varying vec3 vNormalObj;
+varying vec3 vNormalView;
 varying vec3 vViewDir;
 void main() {
   vNormalObj = normalize(normal);
+  vNormalView = normalize(normalMatrix * normal);
   vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
   vViewDir = normalize(-mvPos.xyz);
   gl_Position = projectionMatrix * mvPos;
@@ -30,6 +32,7 @@ uniform vec3 uColor;
 uniform float uTime;
 uniform float uSeed;
 varying vec3 vNormalObj;
+varying vec3 vNormalView;
 varying vec3 vViewDir;
 
 float hash3(vec3 p) {
@@ -61,17 +64,155 @@ float fbm(vec3 p) {
 
 void main() {
   vec3 n = normalize(vNormalObj);
-  float mu = max(dot(n, normalize(vViewDir)), 0.0);
+  float mu = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
   float om = 1.0 - mu;
   float limb = 1.0 - 0.34 * om - 0.20 * om * om;
-  float g = fbm(n * 6.5 + vec3(uSeed * 23.0, uTime * 0.04, uSeed * 11.0));
-  float spot = smoothstep(0.18, 0.27, fbm(n * 3.0 + vec3(uSeed * 41.0, 0.0, uTime * 0.015)));
-  float gran = (0.86 + 0.28 * g) * mix(0.45, 1.0, spot);
-  vec3 core = mix(uColor, vec3(1.0), 0.22 * mu * mu);
-  vec3 col = clamp(core * limb * gran, 0.0, 1.0);
+
+  // Domain-warped multi-scale cellular plasma granulation
+  vec3 drift = vec3(uSeed * 23.0, uTime * 0.06, uSeed * 11.0);
+  vec3 w = vec3(
+    fbm(n * 4.8 + drift),
+    fbm(n * 4.8 + drift + vec3(5.2, 1.3, 2.8)),
+    fbm(n * 4.8 + drift + vec3(2.1, 6.7, 4.4))
+  );
+  vec3 p = n + (w - 0.5) * 0.22;
+
+  float c1 = 1.0 - abs(noise3(p * 18.0 + drift * 0.7) * 2.0 - 1.0);
+  float c2 = 1.0 - abs(noise3(p * 38.0 - drift * 1.1) * 2.0 - 1.0);
+  float fine = noise3(p * 64.0 + vec3(0.0, uTime * 0.12, 0.0));
+  float cells = c1 * 0.50 + c2 * 0.34 + fine * 0.16;
+
+  float granules = smoothstep(0.28, 0.88, cells);
+  float filaments = pow(clamp(c1 * c2, 0.0, 1.0), 2.1);
+  float spot = smoothstep(0.16, 0.27, fbm(n * 3.4 + vec3(uSeed * 41.0, 0.0, uTime * 0.018)));
+
+  vec3 darkCol = pow(max(uColor, vec3(0.001)), vec3(1.65)) * 0.42;
+  vec3 midCol = uColor * 0.96;
+  vec3 hotCol = mix(uColor, vec3(1.0), 0.74);
+
+  vec3 surf = mix(darkCol, midCol, granules);
+  surf = mix(surf, hotCol, clamp(filaments * 1.35 + smoothstep(0.75, 0.95, cells) * 0.45, 0.0, 1.0));
+  surf *= mix(0.35, 1.0, spot);
+
+  // Incandescent chromospheric rim right at the limb
+  float chromo = pow(om, 3.0) * 0.42;
+  vec3 col = clamp(surf * limb + mix(uColor, vec3(1.0), 0.38) * chromo, 0.0, 1.0);
   // Linear -> sRGB
   col = pow(col, vec3(1.0 / 2.2));
   gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const CORONA_VERT = `
+varying vec2 vPos;
+void main() {
+  vPos = position.xy;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const CORONA_FRAG = `
+uniform vec3 uColor;
+uniform float uTime;
+uniform float uSeed;
+varying vec2 vPos;
+
+float hash3(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash3(i+vec3(0,0,0)), hash3(i+vec3(1,0,0)), f.x),
+        mix(hash3(i+vec3(0,1,0)), hash3(i+vec3(1,1,0)), f.x), f.y),
+    mix(mix(hash3(i+vec3(0,0,1)), hash3(i+vec3(1,0,1)), f.x),
+        mix(hash3(i+vec3(0,1,1)), hash3(i+vec3(1,1,1)), f.x), f.y),
+    f.z
+  );
+}
+float fbm(vec3 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 3; i++) {
+    v += a * noise3(p);
+    p = p * 2.07 + vec3(1.7, 3.1, 2.3);
+    a *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  float r = length(vPos);
+  if (r > 3.6) discard;
+  float d = max(r - 0.98, 0.0);
+  vec2 dir = vPos / max(r, 1e-4);
+  vec3 rayCoord = vec3(dir * 3.8, uSeed * 19.0);
+
+  // Swirling coronal streamers & outward-flowing plasma plumes
+  float rays = fbm(rayCoord + vec3(0.0, 0.0, r * 1.15 - uTime * 0.35));
+  float fine = noise3(vec3(dir * 10.0, uSeed * 37.0 + r * 2.4 - uTime * 0.72));
+  float prom = pow(max(noise3(vec3(dir * 7.0, uSeed * 13.0 + uTime * 0.25)), 0.0), 2.4);
+
+  float innerRim = exp(-d * 6.5) * (0.58 + 0.42 * prom);
+  float streamers = exp(-d * 1.75) * (0.14 + 0.34 * pow(max(rays, 0.0), 1.5)) * (0.65 + 0.65 * fine);
+  float outerHalo = exp(-d * 1.05) * 0.14;
+  float edgeFade = smoothstep(3.6, 2.1, r);
+
+  float intensity = (innerRim + streamers + outerHalo) * edgeFade;
+  vec3 hotCol = mix(uColor, vec3(1.0), exp(-d * 7.5) * 0.58);
+  vec3 col = pow(clamp(hotCol * intensity, 0.0, 1.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(col, clamp(intensity, 0.0, 1.0));
+}
+`;
+
+const WIND_VERT = `
+attribute vec3 aDir;
+attribute float aPhase;
+attribute float aSpeed;
+attribute float aSize;
+uniform float uTime;
+uniform float uSpan;
+varying float vAlpha;
+varying float vHot;
+
+void main() {
+  float prog = fract(aPhase + uTime * aSpeed);
+  float r = 1.06 + pow(prog, 1.35) * uSpan;
+  // Gentle Parker-spiral twist around the stellar spin axis
+  float twist = (r - 1.06) * 0.075;
+  float ct = cos(twist);
+  float st = sin(twist);
+  vec3 d = vec3(aDir.x * ct - aDir.z * st, aDir.y, aDir.x * st + aDir.z * ct);
+  vec3 pos = d * r;
+
+  float fadeIn = smoothstep(0.0, 0.12, prog);
+  float fadeOut = 1.0 - smoothstep(0.42, 1.0, prog);
+  vAlpha = fadeIn * fadeOut;
+  vHot = 1.0 - smoothstep(0.0, 0.35, prog);
+
+  vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+  gl_PointSize = clamp(aSize * (160.0 / max(-mvPos.z, 1.0)), 1.5, 14.0);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const WIND_FRAG = `
+uniform vec3 uColor;
+uniform float uOpacity;
+varying float vAlpha;
+varying float vHot;
+
+void main() {
+  vec2 c = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(c, c);
+  if (r2 > 1.0) discard;
+  float glow = exp(-r2 * 4.5);
+  vec3 col = mix(uColor, vec3(1.0), 0.35 + 0.45 * vHot);
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(col, glow * vAlpha * uOpacity);
 }
 `;
 
@@ -159,20 +300,6 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }
 `;
-
-function makeGlowTexture() {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 64);
-  g.addColorStop(0, 'rgba(255,255,255,0.95)');
-  g.addColorStop(0.32, 'rgba(220,235,255,0.40)');
-  g.addColorStop(1, 'rgba(10,16,48,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  return new THREE.CanvasTexture(c);
-}
 
 function makeReticleTexture(colorStr) {
   const c = document.createElement('canvas');
@@ -265,20 +392,67 @@ export class SystemView3D {
         uSeed: { value: 0.5 },
       },
     });
-    this.starMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 64, 48), this.starMat);
+    this.starMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 96, 64), this.starMat);
     this.scene.add(this.starMesh);
 
-    this.starGlow = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: makeGlowTexture(),
-        color: 0xffffff,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.starGlow.scale.set(3.2, 3.2, 1);
-    this.scene.add(this.starGlow);
+    // Animated billboarded Solar Corona (prominences + radial coronal streamers)
+    this.coronaMat = new THREE.ShaderMaterial({
+      vertexShader: CORONA_VERT,
+      fragmentShader: CORONA_FRAG,
+      uniforms: {
+        uColor: { value: new THREE.Color(1, 0.9, 0.7) },
+        uTime: { value: 0 },
+        uSeed: { value: 0.5 },
+      },
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.starCorona = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), this.coronaMat);
+    this.scene.add(this.starCorona);
+
+    // 3D Streaming Solar Wind particles (radial outflow with subtle Parker spiral)
+    const windCount = 900;
+    const windGeo = new THREE.BufferGeometry();
+    const wPos = new Float32Array(windCount * 3);
+    const wDir = new Float32Array(windCount * 3);
+    const wPhase = new Float32Array(windCount);
+    const wSpeed = new Float32Array(windCount);
+    const wSize = new Float32Array(windCount);
+    for (let i = 0; i < windCount; i++) {
+      const az = Math.random() * Math.PI * 2;
+      // Slightly denser near the equatorial plane while covering all 3D angles
+      const u = Math.random() * 2 - 1;
+      const sinLat = Math.sign(u) * Math.pow(Math.abs(u), 1.45);
+      const cosLat = Math.sqrt(Math.max(0, 1 - sinLat * sinLat));
+      wDir[i * 3 + 0] = cosLat * Math.cos(az);
+      wDir[i * 3 + 1] = sinLat;
+      wDir[i * 3 + 2] = cosLat * Math.sin(az);
+      wPhase[i] = Math.random();
+      wSpeed[i] = 0.08 + Math.random() * 0.14;
+      wSize[i] = 0.8 + Math.random() * 2.2;
+    }
+    windGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
+    windGeo.setAttribute('aDir', new THREE.BufferAttribute(wDir, 3));
+    windGeo.setAttribute('aPhase', new THREE.BufferAttribute(wPhase, 1));
+    windGeo.setAttribute('aSpeed', new THREE.BufferAttribute(wSpeed, 1));
+    windGeo.setAttribute('aSize', new THREE.BufferAttribute(wSize, 1));
+    this.windMat = new THREE.ShaderMaterial({
+      vertexShader: WIND_VERT,
+      fragmentShader: WIND_FRAG,
+      uniforms: {
+        uColor: { value: new THREE.Color(1, 0.9, 0.7) },
+        uTime: { value: 0 },
+        uSpan: { value: 12.0 },
+        uOpacity: { value: 0.42 },
+      },
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.solarWind = new THREE.Points(windGeo, this.windMat);
+    this.solarWind.frustumCulled = false;
+    this.scene.add(this.solarWind);
   }
 
   _bindExitClick() {
@@ -327,8 +501,9 @@ export class SystemView3D {
 
     this.starMat.uniforms.uColor.value.setRGB(starRgb[0], starRgb[1], starRgb[2]);
     this.starMat.uniforms.uSeed.value = seed;
-    const srgbGlow = starRgb.map((c) => Math.pow(Math.max(0, Math.min(1, c)), 1 / 2.2));
-    this.starGlow.material.color.setRGB(srgbGlow[0], srgbGlow[1], srgbGlow[2]);
+    this.coronaMat.uniforms.uColor.value.setRGB(starRgb[0], starRgb[1], starRgb[2]);
+    this.coronaMat.uniforms.uSeed.value = seed;
+    this.windMat.uniforms.uColor.value.setRGB(starRgb[0], starRgb[1], starRgb[2]);
 
     this._clearDynamic();
 
@@ -401,6 +576,7 @@ export class SystemView3D {
     }
 
     this.maxOrbit = maxA;
+    this.windMat.uniforms.uSpan.value = Math.max(8.0, Math.min(28.0, maxA * 1.45));
     this.controls.minDistance = Math.max(1.5, rpRs * 2.5);
     this.controls.maxDistance = Math.max(60, maxA * 6.0);
 
@@ -496,7 +672,11 @@ export class SystemView3D {
   render(t) {
     if (!this.data || !this.primaryOrbit) return;
     this.resize();
-    this.starMat.uniforms.uTime.value = t;
+    const animTime = performance.now() * 0.001;
+    this.starMat.uniforms.uTime.value = animTime;
+    this.coronaMat.uniforms.uTime.value = animTime;
+    this.windMat.uniforms.uTime.value = animTime;
+    this.windMat.uniforms.uOpacity.value = 0.22 + 0.34 * this.show3dFactor;
 
     const state=evolvedState(this.data,t,this.index);
     const normalSeconds=state.years/this.data.params.years_per_second;
@@ -535,6 +715,7 @@ export class SystemView3D {
     if (this.controls.enabled) {
       this.controls.update();
     }
+    this.starCorona.quaternion.copy(this.camera.quaternion);
     this.renderer.render(this.scene, this.camera);
 
     const o = this.primaryOrbit;
