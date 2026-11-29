@@ -44,3 +44,80 @@ export function planetState(t, phi, omega, aRs, rpRs, eclipseRatio = 1.05) {
   }
   return { theta, x, Z, alpha, zCam };
 }
+
+/** Float64 analytic motion shared by the GPU input, inspector and 3D viewer.
+ * Only already-reduced phases enter float32 WebGL textures: millions of
+ * accumulated revolutions must never be integrated in a fragment shader.
+ */
+export const TAU = 2 * Math.PI;
+export function exprel(x) {
+  return Math.abs(x) < 1e-5 ? 1 + x*(.5 + x*(1/6 + x*(1/24 + x/120))) : Math.expm1(x)/x;
+}
+export function decodeResponse(json) {
+  const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  return {
+    ...json, shape: json.report.shape, R0: new Float64Array(bytes(json.initial_radius_b64).buffer),
+    epochs: json.epochs.map(e => {
+      const out = {...e};
+      for (const key of ['phase', 'turns', 'omega', 'q']) {
+        out[key] = new Float64Array(bytes(e[key + '_b64']).buffer);
+        delete out[key + '_b64'];
+      }
+      return out;
+    }),
+    images: json.images_b64.map(bytes),
+    orbit: new Float32Array(bytes(json.orbit_b64).buffer),
+    star: new Float32Array(bytes(json.star_b64).buffer),
+    meta: new Float32Array(bytes(json.meta_b64).buffer),
+    sib1: new Float32Array(bytes(json.sib1_b64).buffer),
+    starIdx: new Int32Array(bytes(json.star_idx_b64).buffer),
+    planetLocal: bytes(json.planet_local_b64),
+    planetRadius: new Float64Array(bytes(json.planet_radius_b64).buffer),
+    catalogOmega: new Float64Array(bytes(json.catalog_omega_b64).buffer),
+    physicalRadius: new Float64Array(bytes(json.physical_radius_b64).buffer),
+  };
+}
+export function clockAt(data, t) {
+  t = Math.max(0, Math.min(data.report.duration, t));
+  const list = data.timeline;
+  let low = 0, high = list.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (list[mid].end <= t) low = mid + 1; else high = mid;
+  }
+  const segment = list[low], epoch = data.epochs[segment.epoch];
+  const f = Math.max(0, Math.min(1, (t-segment.start)/(segment.end-segment.start)));
+  const u = segment.kind === 'hold' ? 1 : segment.kind === 'migration' ? f*f*f*(10+f*(-15+6*f)) : f;
+  const speed = segment.kind === 'hold' ? 0 : epoch.duration_years/(segment.end-segment.start) *
+    (segment.kind === 'migration' ? 30*f*f*(1-f)*(1-f) : 1);
+  return {segment, epoch, u, years: epoch.years_start + epoch.duration_years*u, speed};
+}
+
+export function evolvedState(data,t,i) {
+  const c=clockAt(data,t),e=c.epoch,q=e.q[i]*c.u;
+  const total=e.phase[i]+e.omega[i]*e.duration_years*c.u*exprel(q);
+  const laps=Math.floor(total/TAU),theta=total-laps*TAU;
+  const omega=e.omega[i]*Math.exp(q);
+  const ratio=Math.pow(data.epochs[0].omega[i]/omega,2/3);
+  const aRs=data.R0[i]*ratio;
+  return {...c,...planetState(0,theta,0,aRs,data.planetRadius[i],data.params.eclipse_ratio),
+    omega,aRs,turns:e.turns[i]+laps,k:2*e.q[i]/(3*e.duration_years),
+    physicalRadius:data.physicalRadius[i]*ratio};
+}
+
+export function updateOrbitTextures(data,t,orbit,meta,siblings) {
+  const c=clockAt(data,t),e=c.epoch,seconds=c.years/data.params.years_per_second;
+  for(let i=0;i<e.omega.length;i++) {
+    const q=e.q[i]*c.u;
+    const total=e.phase[i]+e.omega[i]*e.duration_years*c.u*exprel(q);
+    const omega=e.omega[i]*Math.exp(q);
+    const a=data.R0[i]*Math.pow(data.epochs[0].omega[i]/omega,2/3);
+    orbit[i*4]=total-Math.floor(total/TAU)*TAU;
+    orbit[i*4+1]=0;orbit[i*4+2]=a;orbit[i*4+3]=data.planetRadius[i];
+    meta[i*4]=eclipseCamera(a,data.planetRadius[i],data.params.eclipse_ratio).zCam;
+    // Companion periods stay real; their zero-torque epochs use the same clock.
+    const th=data.sib1[i*4+1]*seconds;
+    siblings[i*4]=th-Math.floor(th/TAU)*TAU;siblings[i*4+1]=0;
+  }
+  return c;
+}

@@ -9,9 +9,10 @@ from pathlib import Path
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from .catalog import Catalog, load_catalog
-from .images import load_pair
+from .images import load_pair, load_images
 from .optics import visual_orbit
 from .scene import Params, linear_to_srgb, srgb_to_linear
 from .solver import DAY_SEC, TWO_PI, Result, solve, wrap
@@ -64,7 +65,7 @@ def _obs_year(star: dict, star_idx: int) -> int:
     return 2014 + (h % 12)  # Ground / RV / transit surveys 2014-2025
 
 
-def _pack_response(res: Result, img1_lin: np.ndarray, img2_lin: np.ndarray, cat: Catalog) -> dict:
+def _pack_response(res: Result, images, cat: Catalog) -> dict:
     H, W = res.shape
     p = res.params
 
@@ -94,7 +95,7 @@ def _pack_response(res: Result, img1_lin: np.ndarray, img2_lin: np.ndarray, cat:
                 other = min(others, key=lambda k: (0 if pls[k]["per"] <= 20.0 else 1, abs(pls[k]["a"] - pl["a"])))
                 spl = pls[other]
                 om_s = (TWO_PI / (spl["per"] * DAY_SEC)) * p.timelapse
-                phi_s = _sibling_phase(om_s, spl["per"], p.t1, p.t2, si * 13 + other)
+                phi_s = 0.0  # all companions start at phase zero
                 zc = float(res.z_cam[r, c])
                 sa_vis, srp_vis = _sibling_visual(spl["a"], spl["rp"], zc)
                 sib1[r, c] = [phi_s, om_s, sa_vis, srp_vis]
@@ -103,9 +104,6 @@ def _pack_response(res: Result, img1_lin: np.ndarray, img2_lin: np.ndarray, cat:
         [res.z_cam.astype(np.float32), ptype, teq_norm, (sib1[..., 2] > 0).astype(np.float32)],
         axis=-1,
     )
-
-    i1_u8 = np.clip(np.round(linear_to_srgb(img1_lin) * 255.0), 0, 255).astype(np.uint8)
-    i2_u8 = np.clip(np.round(linear_to_srgb(img2_lin) * 255.0), 0, 255).astype(np.uint8)
 
     b64 = lambda arr: base64.b64encode(arr.tobytes()).decode("ascii")  # noqa: E731
     return {
@@ -117,8 +115,17 @@ def _pack_response(res: Result, img1_lin: np.ndarray, img2_lin: np.ndarray, cat:
         "sib1_b64": b64(sib1),
         "star_idx_b64": b64(res.star_idx.astype(np.int32)),
         "planet_local_b64": b64(res.planet_local.astype(np.uint8)),
-        "img1_b64": b64(i1_u8),
-        "img2_b64": b64(i2_u8),
+        "version": 2,
+        "timeline": res.timeline,
+        "epochs": [dict(kind=e.kind,image=e.image,years_start=e.years_start,
+                    duration_years=e.duration_years,
+                    **{key+'_b64':b64(np.asarray(getattr(e,key),dtype='<f8'))
+                       for key in ('phase','turns','omega','q')}) for e in res.epochs],
+        "initial_radius_b64": b64(res.R0.astype('<f8')),
+        "planet_radius_b64": b64(res.rp_rs.astype('<f8')),
+        "catalog_omega_b64": b64(res.catalog_omega.astype('<f8')),
+        "physical_radius_b64": b64(res.physical_radius.astype('<f8')),
+        "images_b64": [b64(np.rint(linear_to_srgb(im)*255).astype('u1')) for im in images],
     }
 
 
@@ -197,7 +204,7 @@ def create_app(default_params: Params, default_res: int = 128) -> FastAPI:
                     "a_vis": float(a_v),
                     "rp_vis": float(rp_v),
                     "omega": om,
-                    "sib_phi": _sibling_phase(om, pl["per"], default_params.t1, default_params.t2, star_idx * 13 + k),
+                    "sib_phi": 0.0,
                 }
             )
         return {
@@ -213,41 +220,42 @@ def create_app(default_params: Params, default_res: int = 128) -> FastAPI:
             "planets": planets,
         }
 
-    @app.post("/api/solve")
-    async def api_solve(
-        img1: UploadFile = File(...),
-        img2: UploadFile = File(...),
-        res: int = Form(default_res),
-        timelapse: float | None = Form(None),
-    ):
-        res = int(np.clip(res, 16, 128))
+    def generate(blobs, res, timelapse, reveal, transition, hold, count=None):
+        if not 1 <= res <= 256:
+            raise ValueError('Resolution must be between 1 and 256')
+        p = replace(default_params,
+                    **{key:value for key,value in dict(timelapse=timelapse,reveal=reveal,
+                       transition=transition,hold=hold).items() if value is not None})
+        if count is not None:
+            if count < 1:
+                raise ValueError('Image count must be positive')
+            pair=make_demo_pair(res)  # reuse the bundled default PNGs
+            images=[pair[j%2] for j in range(count)]
+        else:
+            images=load_images(blobs,res)
+        return _pack_response(solve(images,p,cat),images,cat)
+
+    @app.post('/api/solve')
+    async def api_solve(images: list[UploadFile] = File(...), res: int = Form(default_res),
+                        timelapse: float | None = Form(None), reveal: float | None = Form(None),
+                        transition: float | None = Form(None), hold: float | None = Form(None)):
         try:
-            d1 = await img1.read()
-            d2 = await img2.read()
-            a, b = load_pair(d1, d2, max_res=res)
-            p = replace(
-                default_params,
-                timelapse=timelapse if timelapse is not None else default_params.timelapse,
-            )
-            result = solve(a, b, p, cat)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-        return _pack_response(result, a, b, cat)
+            blobs=[await image.read() for image in images]
+            return await run_in_threadpool(generate,blobs,res,timelapse,reveal,transition,hold)
+        except ValueError as exc:
+            raise HTTPException(400,detail=str(exc)) from exc
+        finally:
+            for image in images:
+                await image.close()
 
-    @app.post("/api/solve-demo")
-    def api_solve_demo(
-        res: int = Form(default_res),
-        timelapse: float | None = Form(None),
-    ):
-        res = int(np.clip(res, 16, 128))
-        a, b = make_demo_pair(res)
-        p = replace(
-            default_params,
-            timelapse=timelapse if timelapse is not None else default_params.timelapse,
-        )
-        result = solve(a, b, p, cat)
-        return _pack_response(result, a, b, cat)
+    @app.post('/api/solve-demo')
+    def api_solve_demo(res: int = Form(default_res), count: int = Form(2),
+                       timelapse: float | None = Form(None), reveal: float | None = Form(None),
+                       transition: float | None = Form(None), hold: float | None = Form(None)):
+        try:
+            return generate(None,res,timelapse,reveal,transition,hold,count)
+        except ValueError as exc:
+            raise HTTPException(400,detail=str(exc)) from exc
 
-    if STATIC_DIR.exists():
-        app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
+    app.mount('/', StaticFiles(directory=str(STATIC_DIR), html=True), name='static')
     return app

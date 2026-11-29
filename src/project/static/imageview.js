@@ -3,6 +3,7 @@
  * in true solar-eclipse perspective on the GPU, with pan/zoom/hover/click.
  */
 
+import { updateOrbitTextures } from './kinematics.js';
 import { VERT_SRC, FRAG_SRC } from './shaders.js';
 
 function compile(gl, type, src) {
@@ -38,7 +39,7 @@ export class ImageView {
     this.u = {};
     for (const name of [
       'u_orbit', 'u_star', 'u_meta', 'u_sib1',
-      'u_grid', 'u_cam', 'u_viewport', 'u_t', 'u_bg', 'u_hover',
+      'u_grid', 'u_cam', 'u_viewport', 'u_t', 'u_bg', 'u_hover', 'u_moon_phase',
     ]) {
       this.u[name] = gl.getUniformLocation(prog, name);
     }
@@ -75,6 +76,10 @@ export class ImageView {
     this.texMeta = this._makeRGBA32F(W, H, data.meta);
     this.texSib1 = this._makeRGBA32F(W, H, data.sib1);
     this.textures = [this.texOrbit, this.texStar, this.texMeta, this.texSib1];
+    this.orbitBuffer=new Float32Array(data.orbit);
+    this.metaBuffer=new Float32Array(data.meta);
+    this.siblingBuffer=new Float32Array(data.sib1);
+    this.lastTime=null;
     this.resetCamera();
   }
 
@@ -196,6 +201,14 @@ export class ImageView {
     }
 
     const [H, W] = this.data.shape;
+    const clock=updateOrbitTextures(this.data,t,this.orbitBuffer,this.metaBuffer,this.siblingBuffer);
+    if(t!==this.lastTime) {
+      for(const [tex,buffer] of [[this.texOrbit,this.orbitBuffer],[this.texMeta,this.metaBuffer],[this.texSib1,this.siblingBuffer]]) {
+        gl.bindTexture(gl.TEXTURE_2D,tex);
+        gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.FLOAT,buffer);
+      }
+      this.lastTime=t;
+    }
     gl.useProgram(this.prog);
     gl.bindVertexArray(this.vao);
 
@@ -214,7 +227,9 @@ export class ImageView {
     gl.uniform2f(this.u.u_grid, W, H);
     gl.uniform4f(this.u.u_cam, this.cam.cx, this.cam.cy, this._getHalfW(), this.cam.halfH);
     gl.uniform2f(this.u.u_viewport, this.canvas.width, this.canvas.height);
-    gl.uniform1f(this.u.u_t, t);
+    gl.uniform1f(this.u.u_t, 0);
+    const moonPhase=clock.years/this.data.params.years_per_second*0.35;
+    gl.uniform1f(this.u.u_moon_phase,moonPhase%(2*Math.PI));
     gl.uniform3fv(this.u.u_bg, this.data.params.bg_linear);
     gl.uniform2f(this.u.u_hover, this.hover[0], this.hover[1]);
 

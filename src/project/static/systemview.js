@@ -10,7 +10,7 @@
 
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { planetState } from './kinematics.js';
+import { planetState, evolvedState, clockAt, TAU } from './kinematics.js';
 
 const ORBIT_FOV = 42.0;
 
@@ -304,21 +304,23 @@ export class SystemView3D {
     this.bodies = [];
   }
 
-  setSystem(data, col, row, starInfo) {
+  setSystem(data, col, row, starInfo, t=0) {
     this.data = data;
     this.cell = [col, row];
     this.starInfo = starInfo;
     const [H, W] = data.shape;
     const idx = row * W + col;
     const o4 = idx * 4;
+    this.index=idx;
+    const birth=evolvedState(data,t,idx);
 
     const phi = data.orbit[o4];
     const omega = data.orbit[o4 + 1];
-    const aRs = data.orbit[o4 + 2];
+    const aRs = birth.aRs;
     const rpRs = data.orbit[o4 + 3];
     const starRgb = [data.star[o4], data.star[o4 + 1], data.star[o4 + 2]];
     const seed = data.star[o4 + 3];
-    const zCam = data.meta[o4];
+    const zCam = birth.zCam;
     const primaryLocal = data.planetLocal[idx];
 
     this.primaryOrbit = { phi, omega, aRs, rpRs, zCam, starRgb, seed, primaryLocal };
@@ -337,12 +339,13 @@ export class SystemView3D {
     let maxA = aRs;
     planets.forEach((pl, k) => {
       const isPrimary = k === primaryLocal;
-      const pPhi = isPrimary ? phi : pl.sib_phi;
+      const pPhi = 0;
       const pOm = isPrimary ? omega : pl.omega;
       const rawA = pl.a_vis ?? pl.a;
       const rawRp = pl.rp_vis ?? pl.rp;
-      const maxSa = zCam * Math.max(0.35, 1.0 - rawRp / 0.45);
-      const pA = isPrimary ? aRs : Math.max(1.6, Math.min(rawA, maxSa, zCam - 0.8));
+      const siblingCamera=data.meta[o4];
+      const maxSa = siblingCamera * Math.max(0.35, 1.0 - rawRp / 0.45);
+      const pA = isPrimary ? aRs : Math.max(1.6, Math.min(rawA, maxSa, siblingCamera - 0.8));
       const pRp = isPrimary ? rpRs : rawRp;
       if (pA > maxA) maxA = pA;
 
@@ -360,6 +363,7 @@ export class SystemView3D {
       this.dynamicGroup.add(mesh);
 
       const ring = makeOrbitRing(pA, isPrimary ? 0x4cc9f0 : 0x6b7db3, isPrimary ? 0.55 : 0.28);
+      if(!isPrimary)ring.rotation.x=-Math.PI/2;
       this.dynamicGroup.add(ring);
 
       // Subtle reticle so tiny true-scale planets remain easy to spot when zoomed out
@@ -495,10 +499,23 @@ export class SystemView3D {
     this.resize();
     this.starMat.uniforms.uTime.value = t;
 
+    const state=evolvedState(this.data,t,this.index);
+    const normalSeconds=state.years/this.data.params.years_per_second;
+    const oldZ=this.primaryOrbit.zCam;
+    this.primaryOrbit.aRs=state.aRs;this.primaryOrbit.zCam=state.zCam;
+    if(Math.abs(this.camera.position.x)+Math.abs(this.camera.position.y)<1e-6) {
+      this.camera.position.z*=state.zCam/oldZ;
+      const ep=this.eclipsePose();this.camera.fov=ep.fov;this.camera.updateProjectionMatrix();
+    }
     const camDist = this.camera.position.length();
     for (const b of this.bodies) {
-      const th = b.phi + b.omega * t;
-      b.mesh.position.set(b.a * Math.sin(th), 0, b.a * Math.cos(th));
+      const th = b.isPrimary ? state.theta : (b.omega*normalSeconds)%TAU;
+      if(b.isPrimary) {
+        b.mesh.position.set(state.aRs*Math.sin(th),0,state.aRs*Math.cos(th));
+        b.ring.scale.setScalar(state.aRs/b.a);
+      } else {
+        b.mesh.position.set(b.a*Math.sin(th),b.a*Math.cos(th),0);
+      }
       b.ring.material.opacity = (b.isPrimary ? 0.55 : 0.28) * this.show3dFactor;
       b.reticle.position.copy(b.mesh.position);
       const rScale = Math.max(b.rp * 3.2, camDist * 0.032);
@@ -507,7 +524,7 @@ export class SystemView3D {
     }
     if (this.exomoon) {
       const parent = this.bodies[this.exomoon.parentIdx];
-      const thm = this.exomoon.seed * 6.28318 + t * 0.42;
+      const thm = (normalSeconds*0.35)%TAU;
       const am = this.exomoon.aMoon;
       this.exomoon.mesh.position.set(
         parent.mesh.position.x + am * Math.sin(thm),
@@ -522,10 +539,11 @@ export class SystemView3D {
     this.renderer.render(this.scene, this.camera);
 
     const o = this.primaryOrbit;
-    const st = planetState(t, o.phi, o.omega, o.aRs, o.rpRs, this.data.params.eclipse_ratio);
+    const st = state;
     const liveEl = document.getElementById('hud-live-alpha');
     if (liveEl) {
-      liveEl.textContent = `Eclipse brightness: ${(st.alpha * 100).toFixed(1)}% · ${this.data.params.timelapse}× real time`;
+      const initial=this.data.epochs[0].omega[this.index];
+      liveEl.textContent = `P birth/current: ${(TAU/initial*365.25).toFixed(4)} / ${(TAU/st.omega*365.25).toFixed(4)} d · ω ${initial.toFixed(3)} → ${st.omega.toFixed(3)} rad/yr · Δω ${((st.omega/initial-1)*100).toFixed(5)}% · a ${this.data.physicalRadius[this.index].toFixed(5)} → ${st.physicalRadius.toFixed(5)} R★ · k ${st.k.toExponential(2)} /yr · θ ${st.theta.toFixed(4)} · ${st.years.toFixed(2)} yr elapsed`;
     }
     this._renderInset(t);
   }

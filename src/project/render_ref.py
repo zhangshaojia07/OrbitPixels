@@ -4,8 +4,18 @@ from __future__ import annotations
 
 import numpy as np
 
-from .optics import eclipse_transmission
+from .optics import eclipse_transmission, eclipse_camera
+from .profile import clock_at
 from .solver import Result
+
+
+def state_at(result,t):
+    if not hasattr(result,'epochs'):
+        return result.phi+result.omega*t,result.a_rs,result.z_cam
+    _,e,u,_=clock_at(result,t)
+    theta,_,omega=e.at(u)
+    radius=result.R0*(result.initial_omega/omega)**(2/3)
+    return theta,radius,eclipse_camera(radius,result.rp_rs,result.params.eclipse_ratio)[0]
 
 
 def render_cells(result: Result, t: float, px_per_cell: int = 4) -> np.ndarray:
@@ -19,10 +29,11 @@ def render_cells(result: Result, t: float, px_per_cell: int = 4) -> np.ndarray:
     ly_f = ly.ravel()[None, :]
 
     P = H * W
-    th = (result.phi + result.omega * t).reshape(P, 1)
-    a = result.a_rs.reshape(P, 1)
+    theta,radius,camera = state_at(result,t)
+    th = theta.reshape(P, 1)
+    a = radius.reshape(P, 1)
     rp = result.rp_rs.reshape(P, 1)
-    z_cam = result.z_cam.reshape(P, 1)
+    z_cam = camera.reshape(P, 1)
     srgb = result.star_rgb.reshape(P, 1, 3)
 
     # Projected star (radius 1 at origin) with quadratic limb darkening
@@ -50,5 +61,5 @@ def render_cells(result: Result, t: float, px_per_cell: int = 4) -> np.ndarray:
 
 def brightness_at(result: Result, t: float) -> np.ndarray:
     """Exact eclipse transmission alpha(t) in [0, 1] per pixel."""
-    th = result.phi + result.omega * t
-    return eclipse_transmission(th, result.a_rs, result.rp_rs, result.params.eclipse_ratio)
+    th,radius,_ = state_at(result,t)
+    return eclipse_transmission(th, radius, result.rp_rs, result.params.eclipse_ratio)

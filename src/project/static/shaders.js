@@ -23,6 +23,7 @@ uniform vec2 u_grid;        // (W, H)
 uniform vec4 u_cam;         // (cx, cy, halfW, halfH) in grid coords (y down)
 uniform vec2 u_viewport;    // (width, height) in px
 uniform float u_t;
+uniform float u_moon_phase;
 uniform vec3 u_bg;          // linear dark blue universe
 uniform vec2 u_hover;       // hovered cell (col, row) or (-1, -1)
 
@@ -234,7 +235,7 @@ void main() {
   if (hasSib) {
     vec4 sib = texelFetch(u_sib1, cell, 0);
     float ths = sib.x + sib.y * u_t;
-    sPos = vec3(sib.z * sin(ths), 0.0, sib.z * cos(ths));
+    sPos = vec3(sib.z * sin(ths), sib.z * cos(ths), 0.0);
     srp = sib.w;
   }
 
@@ -250,7 +251,7 @@ void main() {
     vec3 mPos = vec3(0.0);
     float mrp = 0.0;
     if (hasMoon) {
-      float thm = seed * 6.28318 + u_t * 0.35;
+      float thm = u_moon_phase;
       float am = rpRs * 2.35;
       mPos = pPos + vec3(am * sin(thm), am * 0.18 * sin(thm * 1.1), am * cos(thm));
       mrp = rpRs * 0.24;

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Orbit Pixels — Real Stars &amp; Exoplanets</title>
+  <title>Orbit Pixels — Out of Sync</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -13,8 +13,16 @@
         <canvas id="gl-canvas"></canvas>
         <div id="three-container" class="hidden"></div>
 
+        <div id="warp-rays" aria-hidden="true"></div>
+        <div id="evolution-hud" aria-live="polite">
+          <div class="eyebrow">OUT OF SYNC · SAME PLANETS, NEW POSSIBILITIES</div>
+          <h2 id="evolution-status">A universe in sync</h2>
+          <div id="evolution-detail">Initial orbital periods encode the first image.</div>
+          <div id="evolution-time" class="mono"></div>
+          <div class="epoch-track"><div id="epoch-progress"></div></div>
+        </div>
         <div id="viewport-overlay">
-          <div id="mode-pill" class="pill">Image View · click any star pixel to zoom into 3D</div>
+          <div id="mode-pill" class="pill">Image View · click any pixel to zoom into 3D</div>
           <div id="time-badge" class="pill mono">t = 0.00 s</div>
         </div>
 
@@ -35,7 +43,7 @@
 
         <div id="loading-overlay" class="hidden">
           <div class="spinner"></div>
-          <div id="loading-text">Matching real NASA exoplanets…</div>
+          <div id="loading-text">Solving planetary orbits…</div>
         </div>
       </div>
 
@@ -44,15 +52,6 @@
         <div id="scrub-wrap">
           <div id="scrub-track">
             <div id="scrub-fill"></div>
-            <button class="scrub-marker" data-time="0" style="left: 0%" title="t = 0 s">
-              <span>0s</span>
-            </button>
-            <button class="scrub-marker marker-img" data-time="5" style="left: 16.67%" title="t = 5 s (Image 1)">
-              <span>5s · Img 1</span>
-            </button>
-            <button class="scrub-marker marker-img" data-time="20" style="left: 66.67%" title="t = 20 s (Image 2)">
-              <span>20s · Img 2</span>
-            </button>
             <div id="scrub-thumb"></div>
           </div>
         </div>
@@ -63,8 +62,8 @@
             <button id="btn-step-back" class="btn-icon" title="Step back 1 frame (,)">⏮</button>
             <button id="btn-step-fwd" class="btn-icon" title="Step forward 1 frame (.)">⏭</button>
             <button id="btn-ff" class="btn-icon" title="Fast-forward cycle (2× / 4× / 8×)">⏩</button>
-            <button id="btn-loop" class="btn-icon active" title="Loop 0–30 s">🔁</button>
-            <span id="player-time" class="mono">0.00 / 30 s</span>
+            <button id="btn-loop" class="btn-icon" title="Replay sequence from the synchronised beginning">🔁</button>
+            <span id="player-time" class="mono">0.00 / — s</span>
           </div>
 
           <div class="ctrl-group speed-group">
@@ -92,26 +91,19 @@
 
       <div class="panel-content">
         <section class="card">
-          <h2>Images (Lanczos → N×N)</h2>
-          <div class="upload-grid">
-            <label class="upload-box" id="box-img1">
-              <input id="file-img1" type="file" accept="image/*" />
-              <img id="prev-img1" alt="" class="hidden" />
-              <span class="upload-label">Image 1 (t = 5 s)</span>
-              <span id="meta-img1" class="upload-meta muted">Choose file…</span>
-            </label>
-            <label class="upload-box" id="box-img2">
-              <input id="file-img2" type="file" accept="image/*" />
-              <img id="prev-img2" alt="" class="hidden" />
-              <span class="upload-label">Image 2 (t = 20 s)</span>
-              <span id="meta-img2" class="upload-meta muted">Choose file…</span>
-            </label>
-          </div>
+          <h2>Your image sequence</h2>
+          <p class="small muted">Start in sync. Let time reveal greyscale images through the same real-star eclipse systems.</p>
+          <label class="upload-box">
+            <input id="files-input" type="file" accept="image/png,.png" multiple />
+            <span class="upload-label">＋ Add PNG images</span>
+            <span class="upload-meta muted">Any number · reorder below · N×N Lanczos resize</span>
+          </label>
+          <div id="image-list"></div>
           <div id="upload-error" class="error-text hidden"></div>
 
           <div class="form-row">
-            <label for="res-slider">Resolution: <strong id="res-val" class="mono">128</strong> px</label>
-            <input id="res-slider" type="range" min="64" max="128" step="16" value="128" />
+            <label for="res-slider">Resolution: <strong id="res-val" class="mono">128</strong></label>
+            <input id="res-slider" type="range" min="16" max="128" step="16" value="128" />
           </div>
 
           <div class="form-row">
@@ -119,37 +111,41 @@
             <input id="timelapse-slider" type="range" min="1.3" max="3.2" step="0.05" value="1.90" />
           </div>
 
+          <div class="timing-grid">
+            <label>Reveal (s)<input id="reveal-duration" type="number" min="0.1" step="0.5" value="15" /></label>
+            <label>Fast-forward (s)<input id="transition-duration" type="number" min="0.1" step="0.5" value="5" /></label>
+            <label>Hold (s)<input id="hold-duration" type="number" min="0" step="0.5" value="2.5" /></label>
+          </div>
           <div class="btn-row">
-            <button id="btn-solve" class="btn-primary" disabled>Solve</button>
-            <button id="btn-demo" class="btn-secondary">Demo Pair</button>
+            <button id="btn-solve" class="btn-primary" disabled>Generate images</button>
           </div>
+          <div class="form-row inline">
+            <label for="demo-count">Demo images</label>
+            <input id="demo-count" type="number" min="1" value="2" />
+            <button id="btn-demo" class="btn-secondary">Play demo</button>
+          </div>
+          <div id="sequence-list" aria-label="Seek to a formed image"></div>
         </section>
 
         <section class="card">
-          <h2>NASA Catalog &amp; Assembly</h2>
+          <h2>Optimisation &amp; Physics</h2>
           <div id="stats-grid" class="stats-grid mono">
-            <div class="muted">Solve a pair of images to see stats.</div>
+            <div class="muted">Generate a sequence to see stats.</div>
           </div>
         </section>
 
         <section class="card">
-          <h2>Star &amp; Light Curve <span id="insp-coord" class="mono muted">—</span></h2>
-          <canvas id="delta-chart" width="290" height="115"></canvas>
-          <div id="insp-swatches" class="swatches">
-            <div class="swatch-item">
-              <div id="sw-t1" class="swatch"></div>
-              <span>Img 1</span>
-            </div>
-            <div class="swatch-item">
-              <div id="sw-now" class="swatch"></div>
-              <span>Star</span>
-            </div>
-            <div class="swatch-item">
-              <div id="sw-t2" class="swatch"></div>
-              <span>Img 2</span>
-            </div>
-          </div>
+          <h2>Pixel Inspector <span id="insp-coord" class="mono muted">—</span></h2>
+          <canvas id="delta-chart" width="290" height="120"></canvas>
+          <p class="small muted">Angular velocity change from birth (%) · vertical markers show image formation</p>
+          <div id="planet-table"></div>
           <div id="insp-readout" class="mono small muted">Hover any pixel in Image View.</div>
+        </section>
+        <section class="card model-note">
+          <h2>A hypothetical future</h2>
+          <p>Each epoch applies a signed effective tidal torque: a(t) = a₀ exp(−kt). Kepler’s law changes the orbital frequency, while every revolution contributes to the next image.</p>
+          <p>Systems are chosen by the existing NASA catalogue matcher. Initial periods are adapted to synchronise their first reveal. Independent torques and changing environments are imagined, not astronomical predictions. The NASA catalogue and log-compressed viewing geometry are preserved; physical radii use stellar-radius units.</p>
+          <p>Real stars retain their Planck colours. Images encode greyscale luminance through perspective eclipses. Real sibling planets remain visible on non-transiting sky-plane orbits.</p>
         </section>
       </div>
     </aside>

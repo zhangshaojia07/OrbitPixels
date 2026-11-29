@@ -11,11 +11,11 @@ import uvicorn
 from PIL import Image
 
 from .catalog import fetch_catalog, load_catalog
-from .images import load_pair
+from .images import load_images
 from .optics import eclipse_transmission
 from .render_ref import render_cells
 from .scene import Params, linear_to_srgb
-from .server import create_app, make_demo_pair
+from .server import create_app, make_demo_pair, _pack_response
 from .solver import solve
 
 
@@ -27,6 +27,15 @@ def _add_physics_args(p: argparse.ArgumentParser):
         help="Shared real-time-lapse speed-up multiplier K (default: 80x real time).",
     )
     p.add_argument("--res", type=int, default=128, help="Grid resolution (default: 128).")
+    p.add_argument('--reveal', type=float, default=15)
+    p.add_argument('--transition', type=float, default=5)
+    p.add_argument('--hold', type=float, default=2.5)
+    p.add_argument('--migration-cycles', type=float, default=10000)
+
+
+def _params(args):
+    return Params(timelapse=args.timelapse,reveal=args.reveal,transition=args.transition,
+                  hold=args.hold,migration_cycles=args.migration_cycles)
 
 
 def _cmd_fetch(_args):
@@ -35,23 +44,25 @@ def _cmd_fetch(_args):
 
 
 def _cmd_serve(args):
-    params = Params(timelapse=args.timelapse)
+    params = _params(args)
     app = create_app(params, default_res=args.res)
     uvicorn.run(app, host=args.host, port=args.port)
 
 
 def _cmd_solve(args):
-    params = Params(timelapse=args.timelapse)
-    d1 = Path(args.img1).read_bytes()
-    d2 = Path(args.img2).read_bytes()
-    a, b = load_pair(d1, d2, max_res=args.res)
-    res = solve(a, b, params)
-    print(json.dumps(res.report(), indent=2))
+    params = _params(args)
+    images=load_images([Path(path).read_bytes() for path in args.images],args.res)
+    cat=load_catalog()
+    res=solve(images,params,cat)
+    print(json.dumps(res.report(),indent=2))
+    if args.json:
+        Path(args.json).write_text(json.dumps(_pack_response(res,images,cat)))
     if args.gif:
-        n_frames = max(2, int(round(args.duration * args.fps)))
-        ts = np.linspace(0.0, args.duration, n_frames)
-        for T in (params.t1, params.t2):
-            if T <= args.duration:
+        duration=res.duration if args.duration is None else args.duration
+        n_frames = max(2, int(round(duration * args.fps)))
+        ts = np.linspace(0.0, duration, n_frames)
+        for T in res.formation_times:
+            if T <= duration:
                 ts[int(np.argmin(np.abs(ts - T)))] = T
         frames = []
         for t in ts:
@@ -123,13 +134,13 @@ def main(argv=None):
     p_serve.add_argument("--port", type=int, default=8000)
     p_serve.set_defaults(func=_cmd_serve)
 
-    p_solve = sub.add_parser("solve", help="Solve two images from the CLI and optionally export a GIF.")
-    p_solve.add_argument("img1", help="Path to first image (t=5 s).")
-    p_solve.add_argument("img2", help="Path to second image (t=20 s).")
+    p_solve = sub.add_parser("solve", help="Solve an ordered PNG sequence and optionally export a GIF.")
+    p_solve.add_argument("images", nargs="+", help="Ordered PNG paths")
+    p_solve.add_argument("--json", help="Save the complete seekable sequence")
     _add_physics_args(p_solve)
     p_solve.add_argument("--gif", default=None, help="Optional output GIF path.")
     p_solve.add_argument("--fps", type=int, default=12)
-    p_solve.add_argument("--duration", type=float, default=25.0)
+    p_solve.add_argument("--duration", type=float, default=None)
     p_solve.add_argument("--px", type=int, default=4, help="Pixels per cell in GIF.")
     p_solve.set_defaults(func=_cmd_solve)
 
@@ -139,3 +150,7 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     args.func(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,73 +1,64 @@
-"""Velocity profile.
+"""Analytical exponential tidal migration, with physical time in Julian years.
 
-    delta(t) = (1 - beta(t)) * c1 * S(t/w) + beta(t) * c2,   omega = v0 + delta
-    beta(t)  = S((t - t_a)/w),  t_a = t1 - w/2
-
-S is the quintic smoothstep (S(0)=S'(0)=S''(0)=0), so delta starts like k t^3
-and the whole profile is C^2.  |delta| <= max(|c1|, |c2|) everywhere, and for
-t >= t1 + w/2 delta == c2 forever (constant velocity after t2).
+ da/dt = -k a; omega(t) = omega_start exp(3 k t / 2).
+ q = 3 k D / 2 is the dimensionless log frequency change over an epoch.
+ Local phases are wrapped only for numerical conditioning; complete turns are
+ carried separately. Neither wrapping nor a screen-time hold resets an orbit.
 """
-
-from __future__ import annotations
-
+from dataclasses import dataclass
 import numpy as np
 
-
-def S(u):
-    u = np.clip(u, 0.0, 1.0)
-    return u * u * u * (10.0 - 15.0 * u + 6.0 * u * u)
+TAU = 2 * np.pi
 
 
-def P(u):
-    """Integral of S from 0 to u (S clamped), extended linearly for u > 1."""
-    u = np.asarray(u, dtype=np.float64)
-    uc = np.clip(u, 0.0, 1.0)
-    p = uc**4 * (2.5 - 3.0 * uc + uc * uc)
-    return p + np.maximum(u - 1.0, 0.0)
+def exprel(x):
+    """expm1(x)/x, including its continuous limit at zero."""
+    x = np.asarray(x, dtype=np.float64)
+    small = np.abs(x) < 1e-5
+    safe = np.where(small, 1.0, x)
+    series = 1 + x * (0.5 + x * (1/6 + x * (1/24 + x/120)))
+    return np.where(small, series, np.expm1(x) / safe)
 
 
-class Profile:
-    def __init__(self, ramp: float, t1: float = 15.0, t2: float = 30.0):
-        if not (0 < ramp <= (t1 - ramp / 2)):
-            raise ValueError("ramp too large")
-        self.w, self.t1, self.t2 = ramp, t1, t2
-        self.ta = t1 - ramp / 2
-        A1, B1 = self.integrals(t1)
-        A2, B2 = self.integrals(t2)
-        self.M = np.array([[A1, B1], [A2 - A1, B2 - B1]], dtype=np.float64)
-        self.Minv = np.linalg.inv(self.M)
+def advance(phase, turns, omega, q, duration, fraction=1.0):
+    u = np.clip(fraction, 0.0, 1.0)
+    dq = q * u
+    displacement = omega * (duration * u) * exprel(dq)
+    total = phase + displacement
+    laps = np.floor(total / TAU).astype(np.int64)
+    return total - laps * TAU, turns + laps, omega * np.exp(dq)
 
-    # basis values of delta: delta = c1 * s1 + c2 * beta
-    def basis(self, t):
-        t = np.asarray(t, dtype=np.float64)
-        beta = S((t - self.ta) / self.w)
-        s1 = (1.0 - beta) * S(t / self.w)
-        return s1, beta
 
-    # integrals of the basis from 0 to t: theta = v0 t + c1 * A + c2 * B
-    def integrals(self, t):
-        t = np.asarray(t, dtype=np.float64)
-        w, ta = self.w, self.ta
-        A_ta = w * P(ta / w)
-        u = (t - ta) / w
-        A = np.where(t <= ta, w * P(t / w), A_ta + (t - ta) - w * P(u))
-        B = w * P(u)
-        return A, B
+@dataclass
+class Epoch:
+    kind: str
+    image: int
+    years_start: float
+    duration_years: float
+    phase: np.ndarray
+    turns: np.ndarray
+    omega: np.ndarray  # rad/year
+    q: np.ndarray  # log(omega_end / omega_start)
 
-    def delta(self, t, c1, c2):
-        s1, beta = self.basis(t)
-        return c1 * s1 + c2 * beta
+    def at(self, fraction):
+        return advance(self.phase, self.turns, self.omega, self.q,
+                       self.duration_years, fraction)
 
-    def theta(self, t, c1, c2, v0):
-        A, B = self.integrals(t)
-        return v0 * t + c1 * A + c2 * B
+    @property
+    def coefficient(self):
+        return 2 * self.q / (3 * self.duration_years)
 
-    def coeffs(self, d1, d2):
-        """Solve M [c1, c2] = [d1, d2] (vectorised)."""
-        Mi = self.Minv
-        return Mi[0, 0] * d1 + Mi[0, 1] * d2, Mi[1, 0] * d1 + Mi[1, 1] * d2
 
-    def uniforms(self, t: float) -> dict:
-        s1, beta = self.basis(t)
-        A, B = self.integrals(t)
-        return dict(s1=float(s1), beta=float(beta), A=float(A), B=float(B))
+def clock_at(result, screen_time):
+    t = float(np.clip(screen_time, 0, result.duration))
+    # Binary search keeps arbitrary-length seeking independent of prior playback.
+    ends = [s['end'] for s in result.timeline]
+    i = min(int(np.searchsorted(ends, t, side='right')), len(ends) - 1)
+    segment = result.timeline[i]
+    epoch = result.epochs[segment['epoch']]
+    u = 1.0 if segment['kind'] == 'hold' else (t - segment['start']) / (segment['end'] - segment['start'])
+    u = float(np.clip(u, 0, 1))
+    if segment['kind'] == 'migration':
+        u = u**3 * (10 + u * (-15 + 6*u))
+    years = epoch.years_start + u * epoch.duration_years
+    return segment, epoch, u, years

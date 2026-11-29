@@ -44,3 +44,18 @@ Package name stays **`project`** (do not rename `src/project` or `pyproject.toml
 3. **Zero shader flicker / flashing:** Keep `hitSphere` in `shaders.js` using the cancellation-free perpendicular formulation (`perp = oc - rd * tca`), and keep analytic `lensArea` cell blending for zoomed-out cells (`pxPerCell < 4.5` blended to `9.5`).
 4. **Same perspective on zoom-in:** Clicking a pixel must hand off to `systemview.js` at `eclipsePose()` without auto-tilting; tilting is opt-in via mouse drag or the `Tilt 3D` button.
 5. **Offline-ready:** Do not add CDN links; keep all assets and `exoplanets.json` local.
+
+
+## Multi-image port (current)
+
+The initial branch description above documents the original real-star baseline.
+The active default now ports the completed exponential-tide sequence model:
+`catalog_solver.py` preserves the original selector verbatim; `solver.py` adapts
+its assignments to the reused `evolution.py` and `profile.py` epoch solver.
+The UI/API use ordered image lists and dynamic formation markers. Initial phases
+are zero; real catalogue periods and hypothetical birth/current periods must stay
+separately labelled. Siblings use zero-phase sky-plane orbits and the common
+physical clock; the existing visual orbit/clamp remains identical in server and
+viewer. Preserve the original eclipse optics and cached fixture. In addition to
+the commands above, run `node tests/js/evolution.test.mjs` for the ported clock.
+Do not replace the real catalogue/renderer with the old glass-planet model.

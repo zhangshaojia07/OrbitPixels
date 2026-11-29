@@ -1,16 +1,16 @@
 /**
  * Video-style timeline & playback controller:
  * play/pause, draggable scrub bar, 0.1x..8x log speed slider, fast-forward,
- * clickable 15s / 30s markers, and keyboard shortcuts.
+ * arbitrary formation markers, and keyboard shortcuts.
  */
 
 export class Player {
-  constructor({ duration = 40.0, onSeek } = {}) {
+  constructor({ duration = 1.0, onSeek } = {}) {
     this.duration = duration;
     this.t = 0.0;
     this.speed = 1.0;
     this.playing = false;
-    this.loop = true;
+    this.loop = false;
     this.onSeek = onSeek;
 
     this.track = document.getElementById('scrub-track');
@@ -29,6 +29,25 @@ export class Player {
 
     this._bind();
     this._syncUI();
+  }
+
+  setTimeline(data) {
+    this.duration=data.report.duration;
+    this.track.querySelectorAll('.scrub-marker').forEach(el=>el.remove());
+    const markers=[0,...data.report.formation_times];
+    markers.forEach((time,i)=>{
+      const b=document.createElement('button');
+      b.className='scrub-marker marker-img';
+      b.style.left=`${time/this.duration*100}%`;
+      b.title=i ? `Image ${i} formed · ${time.toFixed(1)} s` : 'All planets synchronised';
+      b.setAttribute('aria-label',b.title);
+      // Keep every marker seekable; hide crowded text for long sequences.
+      b.textContent=markers.length<=12 ? (i ? `${i}` : '0') : '·';
+      b.addEventListener('pointerdown',e=>e.stopPropagation());
+      b.addEventListener('click',e=>{e.stopPropagation();this.setTime(time);});
+      this.track.appendChild(b);
+    });
+    this.setTime(0);
   }
 
   setPlaying(p) {

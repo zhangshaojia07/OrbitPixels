@@ -5,33 +5,10 @@
  * - Live NASA star metadata cache & transit light-curve inspector
  */
 
-import { planetState } from './kinematics.js';
+import { planetState, evolvedState, clockAt, decodeResponse, TAU } from './kinematics.js';
 import { Player } from './player.js';
 import { ImageView } from './imageview.js';
 import { SystemView3D } from './systemview.js';
-
-function b64ToBytes(b64) {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-function decodeResponse(json) {
-  return {
-    params: json.params,
-    report: json.report,
-    shape: json.report.shape,
-    orbit: new Float32Array(b64ToBytes(json.orbit_b64).buffer),
-    star: new Float32Array(b64ToBytes(json.star_b64).buffer),
-    meta: new Float32Array(b64ToBytes(json.meta_b64).buffer),
-    sib1: new Float32Array(b64ToBytes(json.sib1_b64).buffer),
-    starIdx: new Int32Array(b64ToBytes(json.star_idx_b64).buffer),
-    planetLocal: b64ToBytes(json.planet_local_b64),
-    img1: b64ToBytes(json.img1_b64),
-    img2: b64ToBytes(json.img2_b64),
-  };
-}
 
 function easeInOut(u) {
   return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
@@ -50,16 +27,13 @@ const statsGrid = document.getElementById('stats-grid');
 const inspCoord = document.getElementById('insp-coord');
 const inspReadout = document.getElementById('insp-readout');
 const deltaChart = document.getElementById('delta-chart');
-const swT1 = document.getElementById('sw-t1');
-const swNow = document.getElementById('sw-now');
-const swT2 = document.getElementById('sw-t2');
-
-const file1 = document.getElementById('file-img1');
-const file2 = document.getElementById('file-img2');
-const prev1 = document.getElementById('prev-img1');
-const prev2 = document.getElementById('prev-img2');
-const meta1 = document.getElementById('meta-img1');
-const meta2 = document.getElementById('meta-img2');
+const filesInput = document.getElementById('files-input');
+const imageList = document.getElementById('image-list');
+const sequenceList = document.getElementById('sequence-list');
+const evolution = document.getElementById('evolution-status');
+const evolutionDetail = document.getElementById('evolution-detail');
+const evolutionTime = document.getElementById('evolution-time');
+const planetTable = document.getElementById('planet-table');
 const uploadError = document.getElementById('upload-error');
 const resSlider = document.getElementById('res-slider');
 const resVal = document.getElementById('res-val');
@@ -78,7 +52,7 @@ let viewState = 'image';
 let anim = null;
 const starCache = new Map();
 
-const player = new Player({ duration: 30.0 });
+const player = new Player({ duration: 1.0 });
 
 function getTimelapse() {
   return Math.round(Math.pow(10, parseFloat(tlSlider.value)));
@@ -152,7 +126,7 @@ async function startZoomIn(col, row) {
   imageView.interactive = false;
   const si = appData.starIdx[row * appData.shape[1] + col];
   const info = await fetchStarInfo(si);
-  systemView.setSystem(appData, col, row, info);
+  systemView.setSystem(appData, col, row, info, player.t);
   systemView.setInteractive(false);
 
   const startCam = { ...imageView.cam };
@@ -253,195 +227,151 @@ function stepTransition(now) {
   }
 }
 
-// Uploads & controls
-const chosen = { f1: null, f2: null, s1: null, s2: null };
-
-function loadPreview(file, imgEl, metaEl, key) {
-  if (!file) return;
-  const url = URL.createObjectURL(file);
-  const im = new Image();
-  im.onload = () => {
-    imgEl.src = url;
-    imgEl.classList.remove('hidden');
-    metaEl.textContent = `${im.naturalWidth}×${im.naturalHeight}`;
-    chosen[key] = file;
-    chosen[key === 'f1' ? 's1' : 's2'] = [im.naturalWidth, im.naturalHeight];
-    validateUploads();
-  };
-  im.src = url;
-}
-
-function validateUploads() {
-  uploadError.classList.add('hidden');
-  btnSolve.disabled = !(chosen.f1 && chosen.f2);
-}
-
-file1.addEventListener('change', () => loadPreview(file1.files[0], prev1, meta1, 'f1'));
-file2.addEventListener('change', () => loadPreview(file2.files[0], prev2, meta2, 'f2'));
-resSlider.addEventListener('input', () => { resVal.textContent = resSlider.value; });
-tlSlider.addEventListener('input', () => { tlVal.textContent = `${getTimelapse()}×`; });
-
-function setLoading(on, msg = 'Matching real NASA exoplanets…') {
-  loadingText.textContent = msg;
-  loadingOverlay.classList.toggle('hidden', !on);
-}
-
-function applySolved(json) {
-  if (viewState !== 'image') {
-    viewState = 'image';
-    anim = null;
-    threeContainer.classList.remove('visible');
-    threeContainer.classList.add('hidden');
-    hud3d.classList.add('hidden');
-    imageView.interactive = true;
-    modePill.textContent = 'Image View · click any star pixel to zoom into 3D';
-  }
-  appData = decodeResponse(json);
-  imageView.setData(appData);
-  renderStats(appData.report);
-  const cx = Math.floor(appData.shape[1] / 2);
-  const cy = Math.floor(appData.shape[0] / 2);
-  inspectedCell = [cx, cy];
-  fetchStarInfo(appData.starIdx[cy * appData.shape[1] + cx]);
-  player.setTime(0);
-  player.setPlaying(true);
-}
-
-function renderStats(r) {
-  const uniqPct = ((r.unique_stars / r.total_pixels) * 100).toFixed(1);
-  const rows = [
-    ['Catalog', catalogMeta ? `${catalogMeta.star_count.toLocaleString()} stars` : 'NASA Archive'],
-    ['Grid', `${r.shape[1]} × ${r.shape[0]} (${r.total_pixels.toLocaleString()} px)`],
-    ['Unique stars', `${r.unique_stars.toLocaleString()} (${uniqPct}%)`],
-    ['Time-lapse', `${r.timelapse}× real time`],
-    ['Real periods', `${r.period_min_days.toFixed(2)} – ${r.period_max_days.toFixed(0)} d`],
-    ['Img 1 (5s) err', `${(r.err1_mean * 100).toFixed(2)}% mean`],
-    ['Img 2 (20s) err', `${(r.err2_mean * 100).toFixed(2)}% mean`],
-  ];
-  statsGrid.innerHTML = rows
-    .map(([k, v]) => `<div class="k">${k}</div><div class="v">${v}</div>`)
-    .join('');
-}
-
-btnSolve.addEventListener('click', async () => {
-  if (!chosen.f1 || !chosen.f2) return;
-  setLoading(true, 'Uploading & matching real NASA stars…');
-  try {
-    const fd = new FormData();
-    fd.append('img1', chosen.f1);
-    fd.append('img2', chosen.f2);
-    fd.append('res', resSlider.value);
-    fd.append('timelapse', String(getTimelapse()));
-    const resp = await fetch('/api/solve', { method: 'POST', body: fd });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
-      throw new Error(err.detail || 'Solve failed');
+// Dynamic ordered uploads. Filenames are inserted as text, never as markup.
+const chosen=[];
+function renderUploads() {
+  imageList.replaceChildren();
+  chosen.forEach((entry,i)=>{
+    const row=document.createElement('div');row.className='image-row';
+    const img=document.createElement('img');img.src=entry.url;img.alt=entry.file.name;
+    const label=document.createElement('span');label.textContent=`${i+1}. ${entry.file.name}`;
+    row.append(img,label);
+    for(const [symbol,title,action] of [
+      ['↑','Move image earlier',()=>{[chosen[i-1],chosen[i]]=[chosen[i],chosen[i-1]];}],
+      ['↓','Move image later',()=>{[chosen[i+1],chosen[i]]=[chosen[i],chosen[i+1]];}],
+      ['×','Remove image',()=>{URL.revokeObjectURL(entry.url);chosen.splice(i,1);}]
+    ]) {
+      const b=document.createElement('button');b.className='btn-small';b.textContent=symbol;
+      b.title=title;b.setAttribute('aria-label',`${title}: ${entry.file.name}`);
+      b.disabled=(symbol==='↑'&&i===0)||(symbol==='↓'&&i===chosen.length-1);
+      b.onclick=()=>{action();renderUploads();};row.append(b);
     }
-    applySolved(await resp.json());
-  } catch (e) {
-    uploadError.textContent = e.message;
-    uploadError.classList.remove('hidden');
-  } finally {
-    setLoading(false);
-  }
-});
-
-async function runDemo() {
-  setLoading(true, 'Matching real NASA exoplanets for demo…');
-  try {
-    const fd = new FormData();
-    fd.append('res', resSlider.value);
-    fd.append('timelapse', String(getTimelapse()));
-    const resp = await fetch('/api/solve-demo', { method: 'POST', body: fd });
-    if (!resp.ok) throw new Error('Demo solve failed');
-    applySolved(await resp.json());
-  } catch (e) {
-    uploadError.textContent = e.message;
-    uploadError.classList.remove('hidden');
-  } finally {
-    setLoading(false);
-  }
+    imageList.append(row);
+  });
+  btnSolve.disabled=!chosen.length;
+  btnSolve.textContent=`Generate ${chosen.length || ''} image${chosen.length===1?'':'s'}`;
 }
+filesInput.addEventListener('change',()=>{
+  uploadError.classList.add('hidden');
+  for(const file of filesInput.files) {
+    if(!/\.png$/i.test(file.name)) {showError('Please choose PNG images.');continue;}
+    chosen.push({file,url:URL.createObjectURL(file)});
+  }
+  filesInput.value='';renderUploads();
+});
+resSlider.addEventListener('input',()=>{resVal.textContent=resSlider.value;});
+function showError(message) {uploadError.textContent=message;uploadError.classList.remove('hidden');}
+function setLoading(on,msg='Solving tidal orbital evolution…') {
+  loadingText.textContent=msg;loadingOverlay.classList.toggle('hidden',!on);
+  btnDemo.disabled=on;btnSolve.disabled=on||!chosen.length;
+}
+function formOptions() {
+  const fd=new FormData();fd.append('res',resSlider.value);fd.append('timelapse',String(getTimelapse()));
+  for(const key of ['reveal','transition','hold']) fd.append(key,document.getElementById(`${key}-duration`).value);
+  return fd;
+}
+function applySolved(json) {
+  viewState='image';anim=null;threeContainer.classList.remove('visible');
+  threeContainer.classList.add('hidden');hud3d.classList.add('hidden');imageView.interactive=true;
+  modePill.textContent='Image View · click any pixel to zoom into 3D';
+  appData=decodeResponse(json);imageView.setData(appData);
+  player.setTimeline(appData);
+  renderStats(appData.report);
+  fetchStarInfo(appData.starIdx[Math.floor(appData.starIdx.length/2)]);
+  inspectedCell=[Math.floor(appData.shape[1]/2),Math.floor(appData.shape[0]/2)];
+  chartCache=null;
+  sequenceList.replaceChildren();
+  appData.images.forEach((bytes,j)=>{
+    const [H,W]=appData.shape,canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
+    const ctx=canvas.getContext('2d'),im=ctx.createImageData(W,H);
+    for(let i=0;i<W*H;i++) {im.data.set(bytes.subarray(i*3,i*3+3),i*4);im.data[i*4+3]=255;}
+    ctx.putImageData(im,0,0);
+    const b=document.createElement('button');b.className='sequence-frame';
+    b.title=`Seek to image ${j+1}`;b.append(canvas,document.createTextNode(`${j+1}`));
+    b.onclick=()=>{player.setPlaying(false);player.setTime(appData.report.formation_times[j]);};
+    sequenceList.append(b);
+  });
+  player.setTime(0);player.setPlaying(true);
+}
+function renderStats(r) {
+  const rows=[['NASA catalogue',`${catalogMeta?.star_count.toLocaleString()} stars`],
+    ['Grid',`${r.shape[1]} × ${r.shape[0]}`],['Unique real hosts',r.unique_stars],
+    ['Images',r.image_count],['Real periods',`${r.period_min_days.toFixed(2)}–${r.period_max_days.toFixed(1)} d`],
+    ['Normal time-lapse',`${r.timelapse}×`],['Solve',`${r.solve_seconds.toFixed(2)} s`],
+    ['Max transmission error',r.errors.reduce((a,e)=>Math.max(a,e.max),0).toExponential(2)]];
+  statsGrid.replaceChildren();
+  for(const [key,value] of rows){const a=document.createElement('div'),b=document.createElement('div');a.className='k';b.className='v';a.textContent=key;b.textContent=value;statsGrid.append(a,b);}
+}
+async function generate(demo=false) {
+  if(!demo&&!chosen.length)return;
+  uploadError.classList.add('hidden');setLoading(true);
+  try {
+    const fd=formOptions();
+    if(demo) fd.append('count',document.getElementById('demo-count').value);
+    else chosen.forEach(e=>fd.append('images',e.file));
+    const response=await fetch(demo?'/api/solve-demo':'/api/solve',{method:'POST',body:fd});
+    const json=await response.json();
+    if(!response.ok)throw new Error(typeof json.detail==='string'?json.detail:JSON.stringify(json.detail));
+    applySolved(json);
+  } catch(e) {showError(e.message);} finally {setLoading(false);}
+}
+btnSolve.addEventListener('click',()=>generate());
+btnDemo.addEventListener('click',()=>generate(true));
 
-btnDemo.addEventListener('click', runDemo);
-
-// Live transit light-curve inspector (brightness alpha(t) over 0..30s)
+let chartCache=null;
 function drawInspector(t) {
-  const ctx = deltaChart.getContext('2d');
-  const W = deltaChart.width;
-  const H = deltaChart.height;
-  ctx.clearRect(0, 0, W, H);
-  if (!appData || !inspectedCell) return;
-
-  const [col, row] = inspectedCell;
-  const [gH, gW] = appData.shape;
-  const idx = row * gW + col;
-  const o4 = idx * 4;
-  const i3 = idx * 3;
-  const phi = appData.orbit[o4];
-  const omega = appData.orbit[o4 + 1];
-  const aRs = appData.orbit[o4 + 2];
-  const rpRs = appData.orbit[o4 + 3];
-  const srgb = [appData.star[o4], appData.star[o4 + 1], appData.star[o4 + 2]];
-  const si = appData.starIdx[idx];
-  const pi = appData.planetLocal[idx];
-  const er = appData.params.eclipse_ratio;
-
-  inspCoord.textContent = `(${col}, ${row})`;
-  swT1.style.background = `rgb(${appData.img1[i3]}, ${appData.img1[i3 + 1]}, ${appData.img1[i3 + 2]})`;
-  swT2.style.background = `rgb(${appData.img2[i3]}, ${appData.img2[i3 + 1]}, ${appData.img2[i3 + 2]})`;
-  const sc = srgb.map((v) => Math.round(Math.pow(Math.max(0, Math.min(1, v)), 1 / 2.2) * 255));
-  swNow.style.background = `rgb(${sc[0]}, ${sc[1]}, ${sc[2]})`;
-
-  const toX = (ts) => (ts / 30.0) * W;
-  const toY = (a) => H - 10 - a * (H - 20);
-
-  // 5s & 20s markers
-  ctx.strokeStyle = 'rgba(76,201,240,0.35)';
-  ctx.lineWidth = 1;
-  for (const tm of [5, 20]) {
-    ctx.beginPath();
-    ctx.moveTo(toX(tm), 0);
-    ctx.lineTo(toX(tm), H);
-    ctx.stroke();
+  if(!appData||!inspectedCell)return;
+  const [col,row]=inspectedCell,idx=row*appData.shape[1]+col;
+  const ctx=deltaChart.getContext('2d'),W=deltaChart.width,H=deltaChart.height;
+  if(!chartCache||chartCache.idx!==idx) {
+    const times=[0];
+    for(const seg of appData.timeline)for(let j=0;j<=12;j++)times.push(seg.start+(seg.end-seg.start)*j/12);
+    const values=times.map(ts=>(evolvedState(appData,ts,idx).omega/appData.epochs[0].omega[idx]-1)*100);
+    const bound=values.reduce((a,v)=>Math.max(a,Math.abs(v)),.0001)*1.15;
+    chartCache={idx,times,values,bound};
   }
-
-  // Transit light curve alpha(t)
-  ctx.strokeStyle = `rgb(${sc[0]}, ${sc[1]}, ${sc[2]})`;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  for (let i = 0; i <= 150; i++) {
-    const ts = (i / 150) * 30.0;
-    const st = planetState(ts, phi, omega, aRs, rpRs, er);
-    const x = toX(ts);
-    const y = toY(st.alpha);
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
-
-  // Current time cursor
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(toX(t), 0);
-  ctx.lineTo(toX(t), H);
-  ctx.stroke();
-
-  const cur = planetState(t, phi, omega, aRs, rpRs, er);
-  const key = `${si}_${appData.params.timelapse}`;
-  const info = starCache.get(key);
-  if (info) {
-    const pl = info.planets[pi] || info.planets[0];
-    inspReadout.textContent = `${info.name} (Obs. ${info.obs_year}, ${info.teff} K) · ${pl.name} · P=${pl.per.toFixed(1)}d · ${(cur.alpha * 100).toFixed(0)}%`;
-  } else {
-    inspReadout.textContent = `Star #${si} · Rp/R★=${rpRs.toFixed(3)} · brightness ${(cur.alpha * 100).toFixed(0)}%`;
-  }
+  const toX=ts=>ts/appData.report.duration*W,toY=v=>H*.5-v/chartCache.bound*H*.4;
+  ctx.clearRect(0,0,W,H);ctx.strokeStyle='#24536a';
+  for(const time of appData.report.formation_times){ctx.beginPath();ctx.moveTo(toX(time),0);ctx.lineTo(toX(time),H);ctx.stroke();}
+  ctx.strokeStyle='#4cc9f0';ctx.beginPath();
+  chartCache.times.forEach((time,j)=>{const x=toX(time),y=toY(chartCache.values[j]);j?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();
+  ctx.strokeStyle='#fff';ctx.beginPath();ctx.moveTo(toX(t),0);ctx.lineTo(toX(t),H);ctx.stroke();
+  ctx.fillStyle='#8b9bc9';ctx.font='9px monospace';ctx.fillText(`±${chartCache.bound.toFixed(5)}% ω`,4,H-5);
+  const st=evolvedState(appData,t,idx),initial=appData.epochs[0].omega[idx];
+  const info=starCache.get(`${appData.starIdx[idx]}_${appData.params.timelapse}`);
+  inspCoord.textContent=`(${col}, ${row})`;
+  inspReadout.textContent=`${info?.name||'NASA host #'+appData.starIdx[idx]} · ${st.years.toFixed(3)} yr elapsed · ${st.turns.toLocaleString()} revolutions`;
+  planetTable.textContent=`Catalog P: ${(TAU/appData.catalogOmega[idx]*365.25).toFixed(5)} d
+Birth → current P: ${(TAU/initial*365.25).toFixed(5)} → ${(TAU/st.omega*365.25).toFixed(5)} d
+ω: ${initial.toFixed(5)} → ${st.omega.toFixed(5)} rad/yr
+Δω: ${((st.omega/initial-1)*100).toFixed(6)}%
+a: ${appData.physicalRadius[idx].toFixed(6)} → ${st.physicalRadius.toFixed(6)} R★
+Optical radius: ${appData.R0[idx].toFixed(6)} → ${st.aRs.toFixed(6)}
+k: ${st.k.toExponential(3)} /yr · θ: ${st.theta.toFixed(6)} rad`;
+}
+function updateEvolution(t) {
+  if(!appData)return;
+  const c=clockAt(appData,t),s=c.segment,e=c.epoch,j=s.image;
+  const warp=s.kind==='migration';
+  document.getElementById('viewport-wrap').classList.toggle('migrating',warp);
+  document.getElementById('viewport-wrap').classList.toggle('time-paused',!player.playing);
+  document.getElementById('warp-rays').style.setProperty('--warp-progress',c.u);
+  evolution.textContent=warp?`Fast-forwarding ${Math.round(e.duration_years).toLocaleString()} years`:
+    s.kind==='hold'?`Image ${j+1} formed`:t===0?'A universe in sync':`Image ${j+1} is emerging`;
+  const periodDelta=warp?100*Math.expm1(-e.q.reduce((a,b)=>Math.abs(b)>Math.abs(a)?b:a,0)*c.u):0;
+  const radiusDelta=warp?100*Math.expm1(-2/3*e.q.reduce((a,b)=>Math.abs(b)>Math.abs(a)?b:a,0)*c.u):0;
+  evolutionDetail.textContent=warp?`Tidal interactions are changing orbital frequencies · ${Math.round(e.duration_years*c.u).toLocaleString()} yr this transition · image ${j} → ${j+1} · ΔP up to ${Math.abs(periodDelta).toFixed(5)}% · Δa up to ${Math.abs(radiusDelta).toFixed(5)}%`:
+    s.kind==='hold'?`Common clock paused · ${j+1<appData.images.length?`next: image ${j+2}`:'sequence complete'}`:
+    `${j ? 'Resuming normal playback' : 'Normal playback'} · constant orbital periods · image ${j+1} of ${appData.images.length}`;
+  evolutionTime.textContent=`${c.years.toLocaleString(undefined,{maximumFractionDigits:2})} years elapsed · ${(player.playing?c.speed*player.speed:0).toLocaleString(undefined,{maximumFractionDigits:2})} yr/s`;
+  document.getElementById('epoch-progress').style.width=`${warp?c.u*100:0}%`;
+  sequenceList.querySelectorAll('button').forEach((b,i)=>b.classList.toggle('active',i===j));
 }
 
 function formatRealDate(baseYear, tSec, timelapse) {
   const baseMs = Date.UTC(baseYear, 5, 15, 0, 0, 0); // June 15 of observation year
   const d = new Date(baseMs + tSec * timelapse * 1000);
+  if(!Number.isFinite(d.getTime()))return `${Math.floor(baseYear+tSec*timelapse/(365.25*86400)).toLocaleString()} · model year`;
   const iso = d.toISOString(); // YYYY-MM-DDTHH:MM:SS.sssZ
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 }
@@ -457,7 +387,8 @@ function frame(now) {
   if (appData) {
     const K = appData.params.timelapse;
     const baseYr = (viewState === 'system3d' && systemView.starInfo?.obs_year) ? systemView.starInfo.obs_year : 2026;
-    const dateStr = formatRealDate(baseYr, player.t, K);
+    const clock=clockAt(appData,player.t);
+    const dateStr = formatRealDate(baseYr, clock.years*365.25*86400, 1);
     timeBadge.textContent = `Year ${dateStr.slice(0, 4)} · ${dateStr} (${K}×) · t = ${player.t.toFixed(2)} s`;
   }
 
@@ -468,22 +399,20 @@ function frame(now) {
     systemView.render(player.t);
   }
   drawInspector(player.t);
+  updateEvolution(player.t);
   requestAnimationFrame(frame);
 }
 
 async function init() {
   try {
-    const cfg = await (await fetch('/api/config')).json();
-    catalogMeta = cfg.catalog;
-    resSlider.value = Math.max(64, cfg.default_res);
-    resVal.textContent = resSlider.value;
-    tlSlider.value = Math.log10(cfg.params.timelapse).toFixed(2);
-    tlVal.textContent = `${Math.round(cfg.params.timelapse)}×`;
-  } catch {
-    // ignore
-  }
-  requestAnimationFrame(frame);
-  await runDemo();
+    const cfg=await(await fetch('/api/config')).json();catalogMeta=cfg.catalog;
+    resSlider.value=cfg.default_res;resVal.textContent=cfg.default_res;
+    tlSlider.value=Math.log10(cfg.params.timelapse);tlVal.textContent=`${cfg.params.timelapse}×`;
+    for(const key of ['reveal','transition','hold'])document.getElementById(`${key}-duration`).value=cfg.params[key];
+  }catch(e){showError(e.message);}
+  const rays=document.getElementById('warp-rays');
+  for(let i=0;i<40;i++){const ray=document.createElement('i');ray.style.setProperty('--angle',`${i*137.508}deg`);ray.style.setProperty('--delay',`${-i*.13}s`);rays.append(ray);}
+  requestAnimationFrame(frame);await generate(true);
 }
-
+tlSlider.addEventListener('input',()=>{tlVal.textContent=`${getTimelapse()}×`;});
 init();

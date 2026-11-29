@@ -1,12 +1,12 @@
 [project]
 name = "project"
 version = "0.1.0"
-description = "Add your description here"
+description = "Out of Sync: image sequences encoded by tidal orbital evolution"
 readme = "README.md"
 authors = [
     { name = "Shaojia Zhang", email = "89440594+zhangshaojia07@users.noreply.github.com" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.0",
     "numpy>=2.5.5",
@@ -25,4 +25,8 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "httpx>=0.28",
 ]
+
+[project.optional-dependencies]
+browser-test = ["playwright>=1.50"]

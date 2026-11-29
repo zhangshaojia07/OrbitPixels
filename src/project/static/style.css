@@ -569,3 +569,45 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.25);
   background: #0a1030;
 }
+
+/* The existing night-sky palette and glass-planet views remain the visual base. */
+#side-panel { width: 370px; }
+.image-row { display:flex; align-items:center; gap:5px; padding:7px 0; border-bottom:1px solid var(--border); }
+.image-row img { width:42px; height:42px; object-fit:contain; background:#050814; border-radius:5px; }
+.image-row span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
+button:disabled { opacity:.35; cursor:default; }
+input[type=number] { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:6px; width:100%; }
+#demo-count { width:60px; }
+.timing-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:12px; }
+.timing-grid label { font-size:10px; color:var(--muted); }
+.timing-grid input { margin-top:5px; }
+#sequence-list { display:flex; overflow-x:auto; gap:7px; padding:12px 0 0; }
+.sequence-frame { flex-shrink:0; border:1px solid var(--border); border-radius:6px; background:var(--panel); color:var(--muted); padding:4px; cursor:pointer; font-size:10px; }
+.sequence-frame canvas { display:block; width:48px; height:48px; object-fit:contain; margin-bottom:3px; }
+.sequence-frame.active { border-color:var(--accent); color:var(--accent); }
+#evolution-hud { position:absolute; left:24px; bottom:24px; right:24px; z-index:12; pointer-events:none; text-shadow:0 2px 8px #000; padding:14px 18px; border-left:2px solid var(--accent); background:linear-gradient(90deg,rgba(4,7,18,.92),rgba(4,7,18,.3)); transition:border-color .3s, background .3s; }
+#evolution-hud h2 { font-size:clamp(18px,2vw,30px); font-weight:500; margin:6px 0; letter-spacing:-.025em; }
+.eyebrow { font-size:9px; color:var(--accent); letter-spacing:.18em; }
+#evolution-detail { color:#b5c4df; font-size:12px; line-height:1.6; }
+#evolution-time { color:#7dddf9; font-size:11px; margin-top:5px; }
+.epoch-track { height:2px; background:#243349; margin-top:10px; }
+#epoch-progress { height:100%; width:0; background:linear-gradient(90deg,var(--accent),var(--accent2)); }
+.migrating #evolution-hud { border-color:var(--accent2); }
+#warp-rays { position:absolute; inset:0; z-index:4; pointer-events:none; overflow:hidden; opacity:0; transition:opacity .7s; }
+.migrating #warp-rays { opacity:.65; }
+#warp-rays i { position:absolute; left:50%; top:50%; height:1px; width:40%; transform-origin:0 0; transform:rotate(var(--angle)); background:linear-gradient(90deg,transparent 25%,#56bde9 85%,transparent); animation:warp 1.4s linear infinite; animation-delay:var(--delay); animation-play-state:paused; }
+.migrating #warp-rays i { animation-play-state:running; }
+@keyframes warp { from { scale:.3; opacity:0; } 25% { opacity:.8; } to { scale:2; opacity:0; } }
+.planet-facts { display:flex; flex-direction:column; gap:3px; border-left:2px solid; padding:6px 8px; margin-bottom:7px; font:10px/1.5 ui-monospace,monospace; background:#0b1229; }
+.planet-facts span { color:#a9b9db; }
+.model-note { font-size:11px; line-height:1.65; color:var(--muted); }
+.model-note a { color:var(--accent); }
+#hud-3d { width:min(520px,calc(100% - 28px)); max-height:55%; overflow:auto; bottom:165px; }
+#hud-3d-metrics > div { margin-bottom:7px; }
+@media(max-width:900px) { #side-panel { width:310px; } .speed-presets { display:none; } #evolution-hud { left:12px; right:12px; bottom:12px; } }
+@media(max-width:650px) { #app { flex-direction:column; } #stage-column { height:65vh; flex-shrink:0; } #side-panel { width:100%; height:35vh; border-left:0; } #mode-pill { max-width:58%; font-size:10px; } #time-badge { font-size:9px; } #evolution-detail { font-size:10px; } .eyebrow { font-size:7px; } #evolution-hud { padding:8px 12px; } #player-bar { padding:6px 10px; } #player-controls { gap:5px; } #hud-3d { bottom:130px; font-size:9px; } }
+@media(prefers-reduced-motion:reduce) { #warp-rays { display:none; } }
+
+.time-paused #warp-rays i { animation-play-state:paused; }
+
+#planet-table { white-space:pre-line; font:11px/1.7 ui-monospace,monospace; color:var(--muted); }

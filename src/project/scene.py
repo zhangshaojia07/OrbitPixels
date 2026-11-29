@@ -25,11 +25,28 @@ class Params:
     t1: float = 5.0  # Image 1 assembly time (s)
     t2: float = 20.0  # Image 2 assembly time (s)
 
+    reveal: float = 15.0
+    transition: float = 5.0
+    hold: float = 2.5
+    migration_cycles: float = 10000.0
+
+    def __post_init__(self):
+        for key in ('timelapse', 'reveal', 'transition', 'migration_cycles', 'eclipse_ratio'):
+            if not np.isfinite(getattr(self, key)) or getattr(self, key) <= 0:
+                raise ValueError(f'{key} must be finite and positive')
+        if not np.isfinite(self.hold) or self.hold < 0:
+            raise ValueError('hold must be finite and non-negative')
+
+    @property
+    def years_per_second(self):
+        return self.timelapse / (365.25 * 86400)
+
     @property
     def bg(self) -> np.ndarray:
         return srgb_to_linear(np.array(self.bg_srgb) / 255.0)
 
     def to_json(self) -> dict:
         d = asdict(self)
+        d["years_per_second"] = self.years_per_second
         d["bg_linear"] = self.bg.tolist()
         return d
