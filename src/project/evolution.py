@@ -78,17 +78,22 @@ def _step_durations(params: Params, j: int) -> tuple[float, float, float]:
         if j == 0:
             return 0.0, frame_dt, 0.0
         return 0.5 * frame_dt, 0.5 * frame_dt, 0.0
-    if j <= 1:
-        return params.transition, params.reveal, params.hold
+    if j == 0:
+        return 0.0, params.reveal, params.hold
+    base_trans = params.transition
+    base_rev = params.reveal * 0.4
+    base_hold = params.hold * 0.5
+    if j == 1:
+        return base_trans, base_rev, base_hold
     scale = params.accel_decay ** (j - 1)
-    raw_trans = params.transition * scale
-    raw_rev = params.reveal * scale
-    raw_hold = params.hold * scale
+    raw_trans = base_trans * scale
+    raw_rev = base_rev * scale
+    raw_hold = base_hold * scale
     if raw_trans + raw_rev + raw_hold <= frame_dt * 1.15:
         return 0.5 * frame_dt, 0.5 * frame_dt, 0.0
     hold_d = raw_hold if raw_hold >= 0.06 else 0.0
     motion_total = max(raw_trans + raw_rev, frame_dt)
-    trans_frac = params.transition / (params.transition + params.reveal)
+    trans_frac = base_trans / (base_trans + base_rev)
     return motion_total * trans_frac, motion_total * (1.0 - trans_frac), hold_d
 
 

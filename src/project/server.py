@@ -107,7 +107,7 @@ def _pack_response(res: Result, images, cat: Catalog) -> dict:
         "sib1_b64": b64(sib1),
         "star_idx_b64": b64(res.star_idx.astype(np.int32)),
         "planet_local_b64": b64(res.planet_local.astype(np.uint8)),
-        "version": 6,
+        "version": 7,
         "fit_source": SOURCE,
         "timing_fits": load_fits(),
         "fit_index_b64": b64(res.fit_index.astype("<u2")),
@@ -120,6 +120,15 @@ def _pack_response(res: Result, images, cat: Catalog) -> dict:
         "physical_radius_b64": b64(res.physical_radius.astype("<f8")),
         "orbit_dir_b64": b64(res.orbit_dir.astype("<i1")),
         "thumbnail_indices": thumb_indices,
+        "raw_frames_u8_b64": b64(
+            np.stack(
+                [
+                    np.clip(np.rint(linear_to_srgb(to_luminance(im)) * 255.0), 0, 255).astype("u1")
+                    for im in images
+                ],
+                axis=0,
+            )
+        ),
         "images_b64": [
             b64(
                 np.repeat(
@@ -218,6 +227,12 @@ def create_app(
     @app.get("/api/demos")
     def api_list_demos():
         return {"demos": list_demos(demos_dir)}
+
+    @app.get("/api/default-video")
+    def api_default_video():
+        if not DEFAULT_VIDEO.exists():
+            raise HTTPException(status_code=404, detail="Default video not found")
+        return FileResponse(DEFAULT_VIDEO, media_type="video/mp4")
 
     @app.get("/api/demos/{demo_id}/bundle")
     def api_get_demo_bundle(demo_id: str):

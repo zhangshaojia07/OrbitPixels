@@ -164,19 +164,78 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 #three-container { opacity: 0; transition: opacity 150ms; }
 #three-container.visible { opacity: 1; }
 
-#viewport-overlay {
+#star-year-bar {
   position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 12px;
-  z-index: 14;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 16;
+  height: 46px;
+  padding: 0 14px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  pointer-events: none;
+  gap: 16px;
+  background: rgba(5, 8, 23, 0.82);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
 }
-.overlay-right { display: flex; align-items: center; gap: 8px; }
+.year-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  white-space: nowrap;
+}
+.year-label {
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  color: var(--faint);
+}
+#star-year-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  min-width: 7ch;
+}
+#star-year-elapsed { font-size: 11.5px; }
+.year-track-wrap {
+  flex: 1;
+  min-width: 100px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.year-bound { font-size: 11px; color: var(--faint); flex: none; }
+#year-bar-track {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(160, 178, 255, 0.16);
+  overflow: visible;
+}
+#year-bar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--ink));
+}
+#year-bar-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 10px rgba(157, 176, 255, 0.9);
+}
+.overlay-right { display: flex; align-items: center; gap: 10px; flex: none; }
+#time-badge { font-size: 12px; color: var(--dim); white-space: nowrap; }
 .pill {
   display: inline-flex;
   align-items: center;
@@ -189,14 +248,79 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   color: var(--dim);
   white-space: nowrap;
 }
-#time-badge { color: var(--ink); }
 .pill-btn {
-  pointer-events: auto;
   color: var(--ink);
   cursor: pointer;
   transition: background 0.18s, border-color 0.18s;
 }
 .pill-btn:hover { background: rgba(150, 170, 255, 0.18); border-color: var(--accent); }
+.mode-floating {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 14;
+  pointer-events: none;
+}
+
+/* Raw Video Monitor (bottom-right PiP inside viewport, visible in Fullscreen too) */
+#raw-monitor {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 14;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(5, 8, 23, 0.84);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+.raw-monitor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+#raw-monitor-frame { color: var(--accent); }
+#raw-monitor-canvas {
+  display: block;
+  background: #000;
+  border-radius: 6px;
+  border: 1px solid rgba(160, 178, 255, 0.14);
+  image-rendering: pixelated;
+}
+
+/* Quality preset picker */
+.quality-picker {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--r);
+  background: var(--well);
+  border: 1px solid var(--line);
+}
+.q-opt {
+  height: 28px;
+  padding: 0 4px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.18s, color 0.18s;
+}
+.q-opt:hover:not(:disabled) { color: var(--ink); background: var(--raise); }
+.q-opt.active { background: var(--ink); color: #080a14; font-weight: 600; }
 
 /* 3D HUD */
 #hud-3d {
@@ -207,7 +331,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   bottom: 0;
   width: min(440px, 55%);
   overflow: auto;
-  padding: 52px 16px 16px;
+  padding: 60px 16px 16px;
   background: linear-gradient(90deg, rgba(5, 8, 23, 0.92) 0%, rgba(5, 8, 23, 0.76) 70%, rgba(5, 8, 23, 0) 100%);
   text-shadow: 0 1px 10px #050817;
 }

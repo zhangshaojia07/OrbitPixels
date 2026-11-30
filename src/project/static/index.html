@@ -36,12 +36,33 @@
         <canvas id="gl-canvas"></canvas>
         <div id="three-container" class="hidden"></div>
 
-        <div id="viewport-overlay">
-          <div id="mode-pill" class="pill">Click any star pixel to inspect in 3D</div>
+        <div id="star-year-bar">
+          <div class="year-readout mono">
+            <span class="year-label">STAR YEAR</span>
+            <strong id="star-year-val">2026</strong>
+            <span id="star-year-elapsed" class="muted">+0.00 yr</span>
+          </div>
+          <div class="year-track-wrap">
+            <span id="year-bar-start" class="year-bound mono">2026</span>
+            <div id="year-bar-track">
+              <div id="year-bar-fill"></div>
+              <div id="year-bar-thumb"></div>
+            </div>
+            <span id="year-bar-end" class="year-bound mono">—</span>
+          </div>
           <div class="overlay-right">
-            <div id="time-badge" class="pill mono">t = 0.00 s</div>
+            <span id="time-badge" class="mono muted">t = 0.00 s</span>
             <button id="btn-viewport-fs" class="pill pill-btn" type="button" title="Toggle fullscreen (F)">⛶ Fullscreen</button>
           </div>
+        </div>
+        <div id="mode-pill" class="pill mode-floating">Click any star pixel to inspect in 3D</div>
+
+        <div id="raw-monitor" class="hidden" aria-label="Raw input video monitor">
+          <div class="raw-monitor-head mono">
+            <span>RAW VIDEO</span>
+            <span id="raw-monitor-frame">—</span>
+          </div>
+          <canvas id="raw-monitor-canvas" width="32" height="32"></canvas>
         </div>
 
         <div id="hud-3d" class="hidden">
@@ -114,8 +135,14 @@
         <div id="upload-error" class="error-text hidden"></div>
 
         <div class="form-row">
-          <label for="res-slider"><span>Resolution</span><strong id="res-val" class="mono">32</strong></label>
-          <input id="res-slider" type="range" min="16" max="256" step="16" value="32" />
+          <label><span>Quality</span><strong id="res-val" class="mono">Medium</strong></label>
+          <div id="quality-picker" class="quality-picker" role="group" aria-label="Video resolution quality">
+            <button type="button" class="q-opt" data-res="8" data-label="Lowest">Lowest</button>
+            <button type="button" class="q-opt" data-res="16" data-label="Low">Low</button>
+            <button type="button" class="q-opt active" data-res="32" data-label="Medium">Medium</button>
+            <button type="button" class="q-opt" data-res="64" data-label="High">High</button>
+            <button type="button" class="q-opt" data-res="128" data-label="High-Res">High-Res</button>
+          </div>
         </div>
 
         <div class="form-row">
@@ -137,9 +164,9 @@
             <label>Sail area (m²)<input id="sail-area" type="number" min="1" step="5" value="80" /></label>
             <label>Sail mass (kg)<input id="sail-mass" type="number" min="1" step="1" value="16" /></label>
             <label>Turn rate (°/s)<input id="sail-turn-rate" type="number" min="0" step="0.1" value="0.5" /></label>
-            <label>Reveal (s)<input id="reveal-duration" type="number" min="0.1" step="0.5" value="15" /></label>
-            <label>Transition (s)<input id="transition-duration" type="number" min="0.1" step="0.5" value="5" /></label>
-            <label>Hold (s)<input id="hold-duration" type="number" min="0" step="0.5" value="2.5" /></label>
+            <label>Reveal (s)<input id="reveal-duration" type="number" min="0.1" max="2" step="0.1" value="2" /></label>
+            <label>Transition (s)<input id="transition-duration" type="number" min="0.1" max="2" step="0.1" value="1.2" /></label>
+            <label>Hold (s)<input id="hold-duration" type="number" min="0" step="0.1" value="0.5" /></label>
           </div>
           <p class="adv-note">NASA ACS3 reference: 80 m², 16 kg, 0.045 mm/s² @ 1 AU. Starlight both illuminates each pixel and propels its satellite with zero propellant exhaustion.</p>
         </details>

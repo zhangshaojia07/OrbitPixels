@@ -116,7 +116,7 @@ def clock_at(result, screen_time):
     else:
         u = (t - segment['start']) / span
     u = float(np.clip(u, 0, 1))
-    if segment['kind'] == 'migration' and not is_direct and span >= 0.25:
+    if segment['kind'] in ('reveal', 'migration') and not is_direct and span >= 0.25:
         u = u**3 * (10 + u * (-15 + 6 * u))
     years = epoch.years_start + u * epoch.duration_years
     return segment, epoch, u, years

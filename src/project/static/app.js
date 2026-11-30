@@ -43,22 +43,145 @@ const videoInput = document.getElementById('video-input');
 const videoNameEl = document.getElementById('video-name');
 const btnClearVideo = document.getElementById('btn-clear-video');
 const uploadError = document.getElementById('upload-error');
-const resSlider = document.getElementById('res-slider');
+const qualityButtons = [...document.querySelectorAll('.q-opt')];
 const resVal = document.getElementById('res-val');
 const tlSlider = document.getElementById('timelapse-slider');
 const tlVal = document.getElementById('timelapse-val');
 const btnSolve = document.getElementById('btn-solve');
 const btnFullscreen = document.getElementById('btn-fullscreen');
 const btnViewportFs = document.getElementById('btn-viewport-fs');
+const starYearVal = document.getElementById('star-year-val');
+const starYearElapsed = document.getElementById('star-year-elapsed');
+const yearBarStart = document.getElementById('year-bar-start');
+const yearBarEnd = document.getElementById('year-bar-end');
+const yearBarFill = document.getElementById('year-bar-fill');
+const yearBarThumb = document.getElementById('year-bar-thumb');
+const rawMonitor = document.getElementById('raw-monitor');
+const rawMonitorCanvas = document.getElementById('raw-monitor-canvas');
+const rawMonitorFrame = document.getElementById('raw-monitor-frame');
+const rawMonitorCtx = rawMonitorCanvas.getContext('2d');
 
 let appData = null;
 let chosenVideo = null;
+let currentRes = 32;
 let inspectedCell = null;
 let viewState = 'image';
 let anim = null;
 let savedImageCam = null;
 let chartCache = null;
+let lastRawFrameIdx = -1;
+let rawImageData = null;
 const starCache = new Map();
+
+// Frame-aligned audio player (uses hidden <video> so mp4/webm/mov/mkv audio tracks all decode)
+const audioEl = document.createElement('video');
+audioEl.preload = 'auto';
+audioEl.playsInline = true;
+audioEl.muted = false;
+audioEl.volume = 0;
+audioEl.style.display = 'none';
+document.body.appendChild(audioEl);
+
+let audioBlobUrl = null;
+let audioSync = null; // { tSync, audioOffset, fadeInSec }
+let audioBlocked = false;
+
+function setAudioSource(file) {
+  audioEl.pause();
+  audioEl.volume = 0;
+  audioBlocked = false;
+  if (audioBlobUrl) {
+    URL.revokeObjectURL(audioBlobUrl);
+    audioBlobUrl = null;
+  }
+  if (file) {
+    audioBlobUrl = URL.createObjectURL(file);
+    audioEl.src = audioBlobUrl;
+  } else {
+    audioEl.src = '/api/default-video';
+  }
+  audioEl.load();
+}
+
+function computeAudioSync(data) {
+  const fts = data?.report?.formation_times;
+  const fps = data?.params?.video_fps || 30;
+  if (!fts || fts.length < 2) return null;
+  const frameDt = 1.0 / fps;
+  if (data.params?.direct_video) {
+    return { tSync: 0, audioOffset: 0, fadeInSec: 2.0 };
+  }
+  for (let j = 1; j < fts.length; j++) {
+    if (fts[j] - fts[j - 1] <= frameDt * 1.15) {
+      return {
+        tSync: fts[j - 1],
+        audioOffset: (j - 1) / fps,
+        fadeInSec: 2.0,
+      };
+    }
+  }
+  return null;
+}
+
+function syncAudio(t, forceRetry = false) {
+  if (!appData || !audioSync || !audioEl.src) {
+    if (!audioEl.paused) audioEl.pause();
+    return;
+  }
+  const { tSync, audioOffset, fadeInSec } = audioSync;
+  const dur = appData.report.duration || 0;
+  const inAudioWindow = player.playing && t >= tSync && t < dur - 0.02;
+
+  if (!inAudioWindow) {
+    if (!audioEl.paused) audioEl.pause();
+    audioEl.volume = 0;
+    return;
+  }
+
+  const targetAudioTime = audioOffset + (t - tSync);
+  const mediaDur = Number.isFinite(audioEl.duration) ? audioEl.duration : Infinity;
+  if (targetAudioTime >= mediaDur - 0.02) {
+    if (!audioEl.paused) audioEl.pause();
+    audioEl.volume = 0;
+    return;
+  }
+
+  // Smooth 2-second fade-in once max FPS is reached (+ brief tail fade to avoid end pop)
+  const fIn = Math.max(0, Math.min(1, (t - tSync) / fadeInSec));
+  let vol = fIn * fIn * (3 - 2 * fIn);
+  const rem = Math.max(0, dur - t);
+  if (rem < 0.25) vol *= rem / 0.25;
+  audioEl.volume = Math.max(0, Math.min(1, vol));
+
+  const rate = Math.max(0.25, Math.min(4.0, player.speed));
+  if (Math.abs(audioEl.playbackRate - rate) > 0.01) {
+    audioEl.playbackRate = rate;
+  }
+
+  if (audioEl.readyState >= 1) {
+    const drift = Math.abs(audioEl.currentTime - targetAudioTime);
+    if (audioEl.paused || drift > 0.08) {
+      try {
+        audioEl.currentTime = Math.max(0, targetAudioTime);
+      } catch {
+        // ignore seek before metadata
+      }
+    }
+  }
+
+  if (audioEl.paused && (!audioBlocked || forceRetry)) {
+    const p = audioEl.play();
+    if (p && typeof p.catch === 'function') {
+      p.then(() => { audioBlocked = false; }).catch(() => { audioBlocked = true; });
+    }
+  }
+}
+
+for (const ev of ['pointerdown', 'keydown']) {
+  window.addEventListener(ev, () => {
+    if (audioBlocked && player.playing) syncAudio(player.t, true);
+  }, { passive: true });
+}
 
 const player = new Player({ duration: 1.0 });
 
@@ -260,6 +383,28 @@ function stepTransition(now) {
 // Video Upload & Solving
 // ---------------------------------------------------------------------------
 
+function setQualityUI(resValue, shape = null) {
+  const presets = [8, 16, 32, 64, 128];
+  const nearest = presets.reduce((a, b) => (Math.abs(b - resValue) < Math.abs(a - resValue) ? b : a), 32);
+  currentRes = nearest;
+  let activeLabel = 'Medium';
+  for (const btn of qualityButtons) {
+    const isAct = Number(btn.dataset.res) === nearest;
+    btn.classList.toggle('active', isAct);
+    if (isAct) activeLabel = btn.dataset.label || btn.textContent;
+  }
+  resVal.textContent = shape ? `${activeLabel} (${shape[1]}×${shape[0]})` : activeLabel;
+}
+
+for (const btn of qualityButtons) {
+  btn.addEventListener('click', () => {
+    const next = Number(btn.dataset.res);
+    if (next === currentRes) return;
+    setQualityUI(next);
+    generateVideo();
+  });
+}
+
 function showError(message) {
   uploadError.textContent = message;
   uploadError.classList.remove('hidden');
@@ -269,7 +414,7 @@ function setLoading(on, msg = 'Solving solar-sail trajectories…') {
   loadingText.textContent = msg;
   loadingOverlay.classList.toggle('hidden', !on);
   btnSolve.disabled = on;
-  resSlider.disabled = on;
+  for (const btn of qualityButtons) btn.disabled = on;
 }
 
 function updateVideoLabel() {
@@ -298,14 +443,12 @@ btnClearVideo.addEventListener('click', () => {
   generateVideo();
 });
 
-resSlider.addEventListener('input', () => { resVal.textContent = resSlider.value; });
-resSlider.addEventListener('change', () => generateVideo());
 tlSlider.addEventListener('input', () => { tlVal.textContent = `${getTimelapse()}×`; });
 btnSolve.addEventListener('click', () => generateVideo());
 
 function buildVideoForm() {
   const fd = new FormData();
-  fd.append('res', resSlider.value);
+  fd.append('res', String(currentRes));
   fd.append('timelapse', String(getTimelapse()));
   fd.append('video_fps', document.getElementById('video-fps').value);
   fd.append('propulsion_mode', 'solar_sail');
@@ -338,6 +481,8 @@ async function loadBinaryBundle(bundleUrl, fromCacheHit) {
 }
 
 async function generateVideo() {
+  audioEl.pause();
+  audioEl.volume = 0;
   uploadError.classList.add('hidden');
   setLoading(true, 'Solving ACS3 solar-sail trajectories for video…');
   try {
@@ -375,13 +520,75 @@ function applyDecoded(decoded) {
   imageView.setData(appData);
   player.setTimeline(appData);
   renderStats(appData.report);
+  setQualityUI(Math.max(appData.shape[0], appData.shape[1]), appData.shape);
   chartCache = null;
+  setupRawMonitor(appData);
+  audioSync = computeAudioSync(appData);
+  setAudioSource(chosenVideo);
 
   inspectedCell = [Math.floor(appData.shape[1] / 2), Math.floor(appData.shape[0] / 2)];
   fetchStarInfo(appData.starIdx[inspectedCell[1] * appData.shape[1] + inspectedCell[0]]);
 
+  const endYr = Math.round(2026 + (appData.report.total_years || 0));
+  yearBarStart.textContent = '2026';
+  yearBarEnd.textContent = endYr.toLocaleString();
+
   player.setTime(0);
   player.setPlaying(true);
+}
+
+function setupRawMonitor(data) {
+  lastRawFrameIdx = -1;
+  if (!data.rawFrames) {
+    rawMonitor.classList.add('hidden');
+    rawImageData = null;
+    return;
+  }
+  const [H, W] = data.shape;
+  rawMonitorCanvas.width = W;
+  rawMonitorCanvas.height = H;
+  // Scale cleanly to preserve aspect ratio inside max 156x116 CSS box
+  const maxW = 156;
+  const maxH = 116;
+  const scale = Math.min(maxW / W, maxH / H);
+  rawMonitorCanvas.style.width = `${Math.max(48, Math.round(W * scale))}px`;
+  rawMonitorCanvas.style.height = `${Math.max(36, Math.round(H * scale))}px`;
+  rawImageData = rawMonitorCtx.createImageData(W, H);
+  rawMonitor.classList.remove('hidden');
+  drawRawMonitor(0);
+}
+
+function drawRawMonitor(t) {
+  if (!appData || !appData.rawFrames || !rawImageData) return;
+  const hideIn3d = viewState === 'system3d' || viewState === 'tilting';
+  rawMonitor.classList.toggle('hidden', hideIn3d);
+  if (hideIn3d) return;
+
+  const clk = clockAt(appData, t);
+  const seg = clk.segment;
+  const total = appData.report.image_count;
+  const span = Math.max(1e-12, seg.end - seg.start);
+  const isFast = seg.kind !== 'sync' && seg.kind !== 'hold' && (Boolean(appData.params?.direct_video) || span < 0.25);
+  const rawIdx = (isFast && seg.kind === 'migration') ? Math.max(0, seg.image - 1) : seg.image;
+  const j = Math.max(0, Math.min(total - 1, rawIdx));
+  rawMonitorFrame.textContent = `${j + 1} / ${total}`;
+  if (j === lastRawFrameIdx) return;
+  lastRawFrameIdx = j;
+
+  const [H, W] = appData.shape;
+  const nPix = W * H;
+  const offset = j * nPix;
+  const src = appData.rawFrames;
+  const dst = rawImageData.data;
+  for (let i = 0; i < nPix; i++) {
+    const v = src[offset + i];
+    const p = i * 4;
+    dst[p] = v;
+    dst[p + 1] = v;
+    dst[p + 2] = v;
+    dst[p + 3] = 255;
+  }
+  rawMonitorCtx.putImageData(rawImageData, 0, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -542,7 +749,16 @@ function frame(now) {
 
   if (appData) {
     const clk = clockAt(appData, player.t);
-    timeBadge.textContent = `${formatModelDate(clk.years)} · t = ${player.t.toFixed(2)} s`;
+    const totalYr = Math.max(appData.report.total_years || 0, 1e-9);
+    const pct = Math.max(0, Math.min(100, (clk.years / totalYr) * 100));
+    const curYear = 2026 + clk.years;
+    starYearVal.textContent = curYear >= 10000
+      ? Math.floor(curYear).toLocaleString()
+      : curYear.toFixed(1);
+    starYearElapsed.textContent = `+${fmtDurationYears(clk.years)}`;
+    yearBarFill.style.width = `${pct}%`;
+    yearBarThumb.style.left = `${pct}%`;
+    timeBadge.textContent = `t = ${player.t.toFixed(2)} s`;
   }
 
   if (viewState === 'image' || viewState === 'zooming-in' || viewState === 'zooming-out') {
@@ -552,6 +768,8 @@ function frame(now) {
     systemView.render(player.t);
   }
   drawInspector(player.t);
+  drawRawMonitor(player.t);
+  syncAudio(player.t);
   updateEvolution(player.t);
   requestAnimationFrame(frame);
 }
@@ -560,8 +778,7 @@ async function init() {
   setLoading(true, 'Loading Orbit Pixels…');
   try {
     const cfg = await (await fetch('/api/config')).json();
-    resSlider.value = String(cfg.default_res);
-    resVal.textContent = String(cfg.default_res);
+    setQualityUI(cfg.default_res);
     tlSlider.value = String(Math.log10(cfg.params.timelapse));
     tlVal.textContent = `${cfg.params.timelapse}×`;
     document.getElementById('reveal-duration').value = cfg.params.reveal;

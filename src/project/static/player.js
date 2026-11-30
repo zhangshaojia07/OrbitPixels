@@ -9,6 +9,7 @@ export class Player {
     this.duration = duration;
     this.t = 0.0;
     this.speed = 1.0;
+    this._vel = 0.0;
     this.playing = false;
     this.loop = false;
     this.onSeek = onSeek;
@@ -54,7 +55,12 @@ export class Player {
   }
 
   setPlaying(p) {
+    if (p && !this.playing) {
+      if (this.t >= this.duration - 1e-4) this.t = 0.0;
+      this._vel = 0.0;
+    }
     this.playing = p;
+    if (!p) this._vel = 0.0;
     this._syncUI();
   }
 
@@ -76,13 +82,21 @@ export class Player {
 
   tick(dtWall) {
     if (!this.playing) return;
-    this.t += dtWall * this.speed;
+    // Smooth speed ease-in on start and ease-out near the end of playback
+    const rem = Math.max(0, this.duration - this.t);
+    const tailScale = rem < 0.45 ? Math.max(0.18, Math.sin((rem / 0.45) * (Math.PI / 2))) : 1.0;
+    const targetVel = this.speed * tailScale;
+    const alpha = 1.0 - Math.exp(-dtWall / 0.18);
+    this._vel += (targetVel - this._vel) * alpha;
+    this.t += dtWall * this._vel;
     if (this.t >= this.duration) {
       if (this.loop) {
-        this.t = this.t % this.duration;
+        this.t = 0.0;
+        this._vel = 0.0;
       } else {
         this.t = this.duration;
         this.playing = false;
+        this._vel = 0.0;
       }
     }
     this._syncUI();

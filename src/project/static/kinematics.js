@@ -273,6 +273,7 @@ export function decodeBinaryBundle(arrayBuffer) {
     R0,
     epochs,
     images,
+    rawFrames: bufView('raw_frames_u8'),
     thumbnailIndices: thumbIndices,
     orbit: bufView('orbit'),
     star: bufView('star'),
@@ -333,6 +334,7 @@ export function decodeResponse(json) {
     R0,
     epochs,
     images: json.images_b64.map(bytes),
+    rawFrames: json.raw_frames_u8_b64 ? bytes(json.raw_frames_u8_b64) : null,
     thumbnailIndices: json.thumbnail_indices || json.images_b64.map((_, i) => i),
     orbit: new Float32Array(bytes(json.orbit_b64).buffer),
     star: new Float32Array(bytes(json.star_b64).buffer),
@@ -385,9 +387,10 @@ export function clockAt(data, t) {
     return { segment, epoch, epochIdx, u: 1, years: epoch.years_start + epoch.duration_years, speed: 0 };
   }
   const f = Math.max(0, Math.min(1, (t - segment.start) / span));
-  const u = segment.kind === 'sync' ? 0 : segment.kind === 'hold' ? 1 : segment.kind === 'migration' ? f * f * f * (10 + f * (-15 + 6 * f)) : f;
+  const eased = (segment.kind === 'reveal' || segment.kind === 'migration');
+  const u = segment.kind === 'sync' ? 0 : segment.kind === 'hold' ? 1 : eased ? f * f * f * (10 + f * (-15 + 6 * f)) : f;
   const speed = (segment.kind === 'hold' || segment.kind === 'sync') ? 0 : (epoch.duration_years / span) *
-    (segment.kind === 'migration' ? 30 * f * f * (1 - f) * (1 - f) : 1);
+    (eased ? 30 * f * f * (1 - f) * (1 - f) : 1);
   return { segment, epoch, epochIdx, u, years: epoch.years_start + epoch.duration_years * u, speed };
 }
 

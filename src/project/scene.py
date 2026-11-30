@@ -28,9 +28,9 @@ class Params:
     t1: float = 5.0
     t2: float = 20.0
 
-    reveal: float = 15.0
-    transition: float = 5.0
-    hold: float = 2.5
+    reveal: float = 2.0
+    transition: float = 1.2
+    hold: float = 0.5
     migration_cycles: float = 1.0
     video_fps: float = 30.0
     accel_decay: float = 0.42

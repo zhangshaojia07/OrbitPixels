@@ -28,7 +28,7 @@ from .solver import DAY_SEC, TWO_PI, Result
 from .timing import SOURCE, load_fits
 
 MAGIC = b"ORBITBN1"
-CACHE_FORMAT_VERSION = 6
+CACHE_FORMAT_VERSION = 7
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEMOS_DIR = PROJECT_ROOT / "demos"
@@ -210,14 +210,20 @@ def build_binary_bundle_bytes(res: Result, images: list[np.ndarray], cat: Catalo
                 entry["q_buf"] = key
         packed_epochs.append(entry)
 
+    # Pack all raw greyscale frames (1 byte/pixel) for the live raw-video monitor
+    raw_u8_stack = np.stack(
+        [
+            np.clip(np.rint(linear_to_srgb(to_luminance(im)) * 255.0), 0, 255).astype(np.uint8)
+            for im in images
+        ],
+        axis=0,
+    )
+    add_buf("raw_frames_u8", raw_u8_stack, "u1")
+
     # Pack greyscale thumbnails into a contiguous buffer
     thumbs_u8_stack = np.stack(
         [
-            np.repeat(
-                np.clip(np.rint(linear_to_srgb(to_luminance(images[j])) * 255.0), 0, 255).astype(np.uint8)[..., None],
-                3,
-                axis=-1,
-            )
+            np.repeat(raw_u8_stack[j][..., None], 3, axis=-1)
             for j in thumb_indices
         ],
         axis=0,
@@ -323,7 +329,7 @@ def save_cached_demo(
         "name": name,
         "source_kind": source_kind,
         "input_files": input_files,
-        "res": int(res.shape[0]),
+        "res": int(max(res.shape)),
         "image_count": int(rep["image_count"]),
         "duration": round(float(rep["duration"]), 2),
         "total_years": round(float(rep["total_years"]), 4),

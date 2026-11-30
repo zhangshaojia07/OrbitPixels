@@ -140,6 +140,29 @@ def test_accelerating_timeline_and_local_video_endpoint(tmp_path):
         assert payload['report']['image_count'] >= 4
         assert payload['timeline'][0]['kind'] == 'sync'
 
+        # Verify non-1:1 (16:9) video preserves aspect ratio and packs raw_frames_u8
+        wide_vid = tmp_path / 'wide.mp4'
+        subprocess.run(
+            [ffmpeg, '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=0.25:size=64x36:rate=30',
+             '-pix_fmt', 'yuv420p', str(wide_vid)],
+            check=True,
+        )
+        with wide_vid.open('rb') as f:
+            wresp = client.post(
+                '/api/solve-video',
+                files={'video': ('wide.mp4', f, 'video/mp4')},
+                data={'res': 16, 'video_fps': 30, 'max_frames': 4, 'response_format': 'binary'},
+            )
+        assert wresp.status_code == 200
+        wjson = wresp.json()
+        bundle = client.get(wjson['bundle_url']).content
+        assert bundle[:8] == b'ORBITBN1'
+        import json, struct
+        hlen = struct.unpack('<I', bundle[8:12])[0]
+        hdr = json.loads(bundle[12:12 + hlen])
+        assert hdr['report']['shape'] == [9, 16]
+        assert 'raw_frames_u8' in hdr['buffers']
+
 
 def test_occlusion_branch_minimizes_frame_to_frame_wiggle():
     rng = np.random.default_rng(42)
