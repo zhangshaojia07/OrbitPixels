@@ -4,230 +4,166 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Orbit Pixels — Out of Sync</title>
-  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
   <link rel="stylesheet" href="fonts.css" />
   <link rel="stylesheet" href="slider.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- smoked-glass shards (three.js, glass.js) -->
-  <canvas id="glass"></canvas>
+  <header id="top-bar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 46 40" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-width="1.8">
+          <ellipse cx="22" cy="20" rx="19" ry="9" transform="rotate(-38 22 20)" />
+          <ellipse cx="22" cy="20" rx="19" ry="9" transform="rotate(38 22 20)" />
+        </g>
+        <circle cx="35" cy="8" r="3.6" fill="currentColor" />
+      </svg>
+      <h1>Orbit Pixels</h1>
+      <span class="subtitle mono">NASA Solar Sail · Greyscale Video</span>
+    </div>
+    <div class="top-actions">
+      <label class="btn-secondary upload-btn">
+        Upload Video
+        <input id="video-input" type="file" accept="video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.gif" hidden />
+      </label>
+      <button id="btn-fullscreen" class="btn-primary" type="button" title="Toggle fullscreen pixel animation (F)">⛶ Fullscreen</button>
+    </div>
+  </header>
 
-  <!-- nav slab: workspace tabs · propulsion toggle · saved demos · call to action -->
-  <div class="lay" id="lay-nav">
-    <nav id="top-nav-bar" aria-label="Workspace switcher">
-      <div class="nav-tabs">
-        <svg class="logo" viewBox="0 0 46 40" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="22" cy="20" rx="19" ry="9" transform="rotate(-38 22 20)"/><ellipse cx="22" cy="20" rx="19" ry="9" transform="rotate(38 22 20)"/></g><circle cx="35" cy="8" r="3.6" fill="currentColor"/></svg>
-        <button id="tab-orbit" class="nav-tab active" type="button">Orbit Pixels</button>
-        <button id="tab-sim" class="nav-tab" type="button">Simulator</button>
-      </div>
-      <div class="prop-switch nav-prop-switch" role="group" aria-label="Satellite propulsion mode">
-        <button type="button" class="prop-opt active" data-prop-mode="thruster" title="NASA NEXT-C ion thruster (235 mN, 4155 s Isp)">Thruster</button>
-        <button type="button" class="prop-opt" data-prop-mode="solar_sail" title="NASA ACS3 solar sail (80 m², 16 kg, 0.045 mm/s² @ 1 AU)">Solar Sail</button>
-      </div>
-      <div id="sim-toolbar" class="sim-toolbar hidden">
-        <label class="btn-small sim-file-btn" title="Load a local standalone HTML simulator">
-          Load HTML…
-          <input id="sim-file-input" type="file" accept=".html,.htm,text/html" hidden />
-        </label>
-        <button id="btn-sim-reload" class="btn-small" type="button" title="Reload simulator">↻ Reload</button>
-        <button id="btn-sim-record" class="btn-primary sim-record-btn" type="button">▶ Render &amp; Illustrate in Orbit Pixels</button>
-        <span id="sim-record-status" class="mono small muted"></span>
-        <a id="btn-sim-download" class="btn-small hidden" download="simulator_capture.webm">⬇ Save WebM</a>
-      </div>
-      <nav class="links" aria-label="Page">
-        <button type="button" data-open="sequence">Sequence</button>
-        <button type="button" data-open="demos">Cache</button>
-        <button type="button" data-open="about">Physics</button>
-      </nav>
-      <div class="nav-right">
-        <select id="quick-demo-select" class="quick-demo hidden" aria-label="Load cached demo instantly" title="Instant load cached demo">
-          <option value="">Cached demos…</option>
-        </select>
-        <button type="button" class="cta" data-open="sequence">Open sequence</button>
-      </div>
-    </nav>
-  </div>
+  <main id="workspace">
+    <section id="stage">
+      <div id="viewport-wrap">
+        <canvas id="gl-canvas"></canvas>
+        <div id="three-container" class="hidden"></div>
 
-  <div class="lay" id="lay-sim">
-    <section id="simulator-view" class="hidden" aria-label="Embedded HTML simulator">
-      <iframe id="sim-iframe" src="simulator.html" title="Python HTML Simulator" allow="fullscreen"></iframe>
-    </section>
-  </div>
-
-  <div id="app">
-      <main id="stage-column">
-        <div class="lay" id="lay-a">
-        <!-- the plate: the live render -->
-        <div id="viewport-wrap">
-          <canvas id="gl-canvas"></canvas>
-          <div id="three-container" class="hidden"></div>
-          <div id="warp-rays" aria-hidden="true"></div>
-          <div id="viewport-overlay">
-            <div id="mode-pill" class="pill">Image View · click any pixel to zoom into 3D</div>
+        <div id="viewport-overlay">
+          <div id="mode-pill" class="pill">Click any star pixel to inspect in 3D</div>
+          <div class="overlay-right">
             <div id="time-badge" class="pill mono">t = 0.00 s</div>
-          </div>
-
-          <div id="hud-3d" class="hidden">
-            <div class="hud-3d-header">
-              <span id="hud-3d-title" class="mono">Star System</span>
-              <div class="hud-3d-actions">
-                <button id="btn-tilt-3d" class="btn-small" title="Tilt camera to orbital 3D view">Tilt 3D</button>
-                <button id="btn-exit-3d" class="btn-small">← Image</button>
-              </div>
-            </div>
-            <div class="hud-3d-body">
-              <canvas id="inset-canvas" width="96" height="96"></canvas>
-              <div id="hud-3d-metrics" class="mono"></div>
-            </div>
-            <a class="small timing-source" target="_blank" rel="noopener">NASA Exoplanet Archive · ACS3 &amp; NEXT-C Reference</a>
-            <div class="hud-3d-hint">Drag to orbit · Scroll to zoom · Click or Esc to return</div>
-          </div>
-
-          <div id="loading-overlay" class="hidden">
-            <div class="spinner"></div>
-            <div id="loading-text">Solving satellite propulsion trajectories…</div>
+            <button id="btn-viewport-fs" class="pill pill-btn" type="button" title="Toggle fullscreen (F)">⛶ Fullscreen</button>
           </div>
         </div>
 
-        <!-- the caption, printed across the cuts -->
-        <div id="evolution-hud" aria-live="polite">
-          <div class="eyebrow" id="evolution-eyebrow">Out of sync · fixed planets · manoeuvring observation satellites</div>
-          <h2 id="evolution-status">A universe in sync</h2>
-          <div id="evolution-detail">Initial observation satellite orbits encode the first image.</div>
-          <div id="evolution-time" class="mono"></div>
-          <div class="epoch-track"><div id="epoch-progress"></div></div>
-        </div>
-
-        <!-- the shelf: formed images on a curved arc (arranged by fx.js) -->
-        <div id="sequence-list" aria-label="Seek to a formed image"></div>
-        </div>
-
-        <div class="lay" id="lay-b">
-        <aside id="ledger" class="rail">
-          <h3>Propulsion &amp; physics</h3>
-          <div id="stats-grid" class="stats-grid mono"><div class="muted">Generate or load a cached sequence to see telemetry.</div></div>
-        </aside>
-        </div>
-        <div class="lay" id="lay-c">
-        <aside id="inspector" class="rail">
-          <h3>Pixel inspector <span id="insp-coord" class="mono muted">—</span></h3>
-          <canvas id="delta-chart" width="290" height="120"></canvas>
-          <p class="small muted" id="chart-caption">Satellite / apparent angular velocity change (%) · markers show image formation</p>
-          <div id="planet-table"></div>
-          <div id="insp-readout" class="mono small muted">Hover any pixel in Image View.</div>
-          <a class="small timing-source" target="_blank" rel="noopener">NASA Exoplanet Archive · ACS3 &amp; NEXT-C Reference</a>
-        </aside>
-        </div>
-        <div class="lay" id="lay-d">
-        <!-- transport + ruler -->
-        <section id="player-bar">
-          <div id="player-controls">
-            <div class="ctrl-group">
-              <button id="btn-play" class="btn-icon" title="Play / Pause (Space)">▶</button>
-              <button id="btn-step-back" class="btn-icon" title="Step back 1 frame (,)">⏮</button>
-              <button id="btn-step-fwd" class="btn-icon" title="Step forward 1 frame (.)">⏭</button>
-              <button id="btn-ff" class="btn-icon" title="Fast-forward cycle (2× / 4× / 8×)">⏩</button>
-              <button id="btn-loop" class="btn-icon" title="Replay sequence from the synchronised beginning">↻</button>
-              <span id="player-time" class="mono">0.00 / — s</span>
-            </div>
-            <div class="ctrl-group speed-group">
-              <label for="speed-slider" class="muted">Speed</label>
-              <input id="speed-slider" type="range" min="-1" max="0.9031" step="0.01" value="0" />
-              <span id="speed-readout" class="mono">1.00×</span>
-              <div class="speed-presets">
-                <button class="btn-chip" data-speed="0.1">0.1×</button><button class="btn-chip" data-speed="0.5">0.5×</button>
-                <button class="btn-chip active" data-speed="1">1×</button><button class="btn-chip" data-speed="2">2×</button>
-                <button class="btn-chip" data-speed="4">4×</button><button class="btn-chip" data-speed="8">8×</button>
-              </div>
+        <div id="hud-3d" class="hidden">
+          <div class="hud-3d-header">
+            <span id="hud-3d-title" class="mono">Star System</span>
+            <div class="hud-3d-actions">
+              <button id="btn-tilt-3d" class="btn-small" type="button" title="Tilt camera to 3D orbital view">Tilt 3D</button>
+              <button id="btn-exit-3d" class="btn-small" type="button">← Video</button>
             </div>
           </div>
-          <div id="scrub-wrap"><div id="scrub-track"><div id="scrub-fill"></div><div id="scrub-thumb"></div></div></div>
-        </section>
+          <div class="hud-3d-body">
+            <canvas id="inset-canvas" width="96" height="96"></canvas>
+            <div id="hud-3d-metrics" class="mono"></div>
+          </div>
+          <div class="hud-3d-hint">Drag to orbit · Scroll to zoom · Esc to return</div>
         </div>
-      </main>
-  </div>
 
-  <!-- the second view: sequence controls + saved demos cache + physics note -->
-  <aside id="side-panel">
-    <div class="cols">
-      <section class="card" id="card-create">
-        <h2>Your image sequence</h2>
-        <p class="lead">Real NASA planetary orbits stay fixed. Observation satellites manoeuvre via ion thrusters or solar sails to shift apparent eclipse phases.</p>
-        <label class="upload-box">
-          <input id="files-input" type="file" accept="image/png,.png,video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.gif" multiple />
-          <span class="upload-label">Add PNG images or local video</span>
-          <span class="upload-meta">2, 3, 4+ PNGs or a local video · auto-cached as binary bundle</span>
-        </label>
-        <div id="image-list"></div>
+        <div id="loading-overlay" class="hidden">
+          <div class="spinner"></div>
+          <div id="loading-text">Solving solar-sail trajectories…</div>
+        </div>
+      </div>
+
+      <div id="status-strip">
+        <div class="status-main">
+          <strong id="evolution-status">All systems in sync</strong>
+          <span id="evolution-detail" class="muted">Real NASA planets stay fixed while ACS3 solar-sail satellites shift eclipse phases.</span>
+        </div>
+        <span id="evolution-time" class="mono muted"></span>
+      </div>
+
+      <section id="player-bar">
+        <div id="player-controls">
+          <div class="ctrl-group">
+            <button id="btn-play" class="btn-icon" type="button" title="Play / Pause (Space)">▶</button>
+            <button id="btn-step-back" class="btn-icon" type="button" title="Step back (,)">⏮</button>
+            <button id="btn-step-fwd" class="btn-icon" type="button" title="Step forward (.)">⏭</button>
+            <button id="btn-ff" class="btn-icon" type="button" title="Cycle fast-forward (2× / 4× / 8×)">⏩</button>
+            <button id="btn-loop" class="btn-icon" type="button" title="Restart from beginning">↻</button>
+            <span id="player-time" class="mono">0.00 / — s</span>
+          </div>
+          <div class="ctrl-group speed-group">
+            <label for="speed-slider" class="muted">Speed</label>
+            <input id="speed-slider" type="range" min="-1" max="0.9031" step="0.01" value="0" />
+            <span id="speed-readout" class="mono">1.00×</span>
+            <div class="speed-presets">
+              <button class="btn-chip" type="button" data-speed="0.5">0.5×</button>
+              <button class="btn-chip active" type="button" data-speed="1">1×</button>
+              <button class="btn-chip" type="button" data-speed="2">2×</button>
+              <button class="btn-chip" type="button" data-speed="4">4×</button>
+            </div>
+          </div>
+        </div>
+        <div id="scrub-wrap">
+          <div id="scrub-track">
+            <div id="scrub-fill"></div>
+            <div id="scrub-thumb"></div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <aside id="sidebar">
+      <section class="panel">
+        <h2>Video</h2>
+        <div id="video-chip" class="video-chip">
+          <span id="video-name" class="mono">Default video (output.mp4)</span>
+          <button id="btn-clear-video" class="btn-small hidden" type="button" title="Revert to default video">×</button>
+        </div>
         <div id="upload-error" class="error-text hidden"></div>
 
         <div class="form-row">
-          <label><span>Satellite propulsion</span><strong id="prop-mode-label" class="mono">Thruster (NEXT-C)</strong></label>
-          <div class="prop-switch panel-prop-switch" role="group" aria-label="Satellite propulsion mechanism">
-            <button type="button" class="prop-opt active" data-prop-mode="thruster">Thruster ←</button>
-            <button type="button" class="prop-opt" data-prop-mode="solar_sail">→ Solar Sail</button>
-          </div>
+          <label for="res-slider"><span>Resolution</span><strong id="res-val" class="mono">32</strong></label>
+          <input id="res-slider" type="range" min="16" max="256" step="16" value="32" />
         </div>
 
-        <details class="adv-settings" id="adv-propulsion">
-          <summary>Advanced spacecraft settings</summary>
-          <div id="adv-thruster-fields" class="adv-grid">
-            <label>Max thrust (N)<input id="thruster-max-n" type="number" min="0" step="0.005" value="0.235" /></label>
-            <label>Specific impulse (s)<input id="thruster-isp" type="number" min="100" step="50" value="4155" /></label>
-            <label>Avail. power (kW)<input id="thruster-power" type="number" min="0" step="0.1" value="7.33" /></label>
-            <label>Dry mass (kg)<input id="thruster-dry-mass" type="number" min="10" step="10" value="550" /></label>
-            <label>Xenon prop. (kg)<input id="thruster-prop-mass" type="number" min="0" step="5" value="60" /></label>
-          </div>
-          <div id="adv-sail-fields" class="adv-grid hidden">
+        <div class="form-row">
+          <label for="timelapse-slider"><span>Time-lapse</span><strong id="timelapse-val" class="mono">80×</strong></label>
+          <input id="timelapse-slider" type="range" min="1.3" max="3.2" step="0.001" value="1.903" />
+        </div>
+
+        <div class="form-row inline">
+          <label for="video-fps">Playback FPS</label>
+          <select id="video-fps">
+            <option value="30" selected>30 fps</option>
+            <option value="60">60 fps</option>
+          </select>
+        </div>
+
+        <details class="adv-settings">
+          <summary>Solar sail &amp; timing</summary>
+          <div class="adv-grid">
             <label>Sail area (m²)<input id="sail-area" type="number" min="1" step="5" value="80" /></label>
-            <label>Total mass (kg)<input id="sail-mass" type="number" min="1" step="1" value="16" /></label>
+            <label>Sail mass (kg)<input id="sail-mass" type="number" min="1" step="1" value="16" /></label>
             <label>Turn rate (°/s)<input id="sail-turn-rate" type="number" min="0" step="0.1" value="0.5" /></label>
+            <label>Reveal (s)<input id="reveal-duration" type="number" min="0.1" step="0.5" value="15" /></label>
+            <label>Transition (s)<input id="transition-duration" type="number" min="0.1" step="0.5" value="5" /></label>
+            <label>Hold (s)<input id="hold-duration" type="number" min="0" step="0.5" value="2.5" /></label>
           </div>
-          <p class="adv-note">Defaults: NASA NEXT-C Table 1 max point (0.235 N, 4155 s, 7.33 kW) on a hypothetical DART-scale bus (550 kg dry + 60 kg Xe), or NASA ACS3 solar sail (80 m², 16 kg, 0.045 mm/s² @ 1 AU).</p>
+          <p class="adv-note">NASA ACS3 reference: 80 m², 16 kg, 0.045 mm/s² @ 1 AU. Starlight both illuminates each pixel and propels its satellite with zero propellant exhaustion.</p>
         </details>
 
-        <div class="form-row"><label for="res-slider"><span>Resolution</span><strong id="res-val" class="mono">128</strong></label><input id="res-slider" type="range" min="16" max="512" step="16" value="128" /></div>
-        <div class="form-row"><label for="timelapse-slider"><span>Time-lapse <em>· × real time</em></span><strong id="timelapse-val" class="mono">80×</strong></label><input id="timelapse-slider" type="range" min="1.3" max="3.2" step="0.001" value="1.903" /></div>
-        <div class="timing-grid">
-          <label>Reveal (s)<input id="reveal-duration" type="number" min="0.1" step="0.5" value="15" /></label>
-          <label>Fast-forward (s)<input id="transition-duration" type="number" min="0.1" step="0.5" value="5" /></label>
-          <label>Hold (s)<input id="hold-duration" type="number" min="0" step="0.5" value="2.5" /></label>
-        </div>
-        <div class="timing-grid single">
-          <label>Video FPS
-            <select id="video-fps"><option value="30" selected>30 fps</option><option value="60">60 fps</option></select>
-          </label>
-        </div>
-        <div class="btn-row"><button id="btn-solve" class="btn-primary" disabled>Generate demo</button></div>
-        <div class="form-row inline"><label for="demo-count">Demo images</label><input id="demo-count" type="number" min="1" value="2" /><button id="btn-demo" class="btn-secondary">Play demo</button></div>
+        <button id="btn-solve" class="btn-primary full-btn" type="button">Generate Video</button>
       </section>
 
-      <div class="right-stack">
-        <section class="card" id="card-demos">
-          <h2>Saved demos &amp; instant cache</h2>
-          <p class="lead">Every solved sequence and Simulator capture is stored in <code>demos/</code> as a compact binary bundle for instant (&lt; 0.5 s) playback.</p>
-          <div id="saved-demos-list" class="saved-demos-list">
-            <div class="muted small">No cached demos yet. Generate a sequence or run <code>uv run project prebuild</code>.</div>
-          </div>
-        </section>
+      <section class="panel">
+        <h2>Telemetry</h2>
+        <div id="stats-grid" class="stats-grid mono">
+          <div class="muted">Loading default video…</div>
+        </div>
+      </section>
 
-        <section class="card model-note" id="card-about">
-          <h2>Physically constrained satellites</h2>
-          <p><strong>Fixed planetary orbits:</strong> Every pixel observes a real host star &amp; exoplanet from the NASA Exoplanet Archive (<code>pscomppars</code>). Real planetary orbital periods <em>P</em> remain strictly unchanged (<em>ω<sub>p</sub> = 2π/P</em>).</p>
-          <p><strong>Satellite observation model:</strong> An observation satellite orbits each host star in a coplanar near-circular outer orbit (<em>r<sub>s</sub> &gt; 1.45 a<sub>p</sub></em>, <em>ω<sub>s</sub> = √(μ/r<sub>s</sub>³)</em>), yielding apparent eclipse frequency <em>ω<sub>app</sub> = ω<sub>p</sub> − ω<sub>s</sub></em> and relative phase <em>θ<sub>rel</sub> = θ<sub>p</sub> − θ<sub>s</sub></em>. Perspective eclipse depths and Doppler star hues remain visual abstractions.</p>
-          <p><strong>Two propulsion benchmarks:</strong> <em>Thruster</em> models NASA’s NEXT-C ion engine (235 mN, 4,155 s I<sub>sp</sub>, 7.33 kW, variable-mass Tsiolkovsky evolution) on a hypothetical DART-scale spacecraft (610 kg launch / 60 kg xenon). <em>Solar Sail</em> models NASA’s ACS3 reference (80 m², 16 kg, 0.045 mm/s² @ 1 AU, 0.5°/s slew). The astronomical timelapse emerges directly from these capabilities.</p>
-        </section>
-      </div>
-    </div>
-    <!-- kept only because app.js looks these up; the second view replaces the old sidebar -->
-    <button id="btn-toggle-panel" class="hidden" tabindex="-1" aria-hidden="true"></button>
-  </aside>
-  <button id="back" aria-label="Back">← Back</button>
-  <button id="btn-show-panel" class="hidden" tabindex="-1" aria-hidden="true"></button>
+      <section class="panel">
+        <h2>Pixel Inspector <span id="insp-coord" class="mono muted">—</span></h2>
+        <canvas id="delta-chart" width="280" height="96"></canvas>
+        <div id="planet-table" class="mono"></div>
+        <div id="insp-readout" class="mono muted small">Hover any pixel to inspect its star &amp; solar sail.</div>
+      </section>
+    </aside>
+  </main>
 
   <script src="slider.js" defer></script>
   <script type="module" src="app.js"></script>
-  <script type="module" src="fx.js"></script>
 </body>
 </html>

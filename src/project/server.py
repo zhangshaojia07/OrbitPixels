@@ -25,16 +25,16 @@ from .cache import (
     save_input_file,
 )
 from .catalog import Catalog, load_catalog
+from .catalog_solver import to_luminance
 from .images import load_images, load_pair, load_video_frames
 from .optics import visual_orbit
-from .paths import data_dir, runtime_root, static_dir
 from .scene import Params, linear_to_srgb, srgb_to_linear
 from .solver import DAY_SEC, TWO_PI, Result, solve
 from .timing import SOURCE, load_fits
 
-STATIC_DIR = static_dir()
-DATA_DIR = data_dir()
-CAPTURES_DIR = runtime_root() / "captures"
+STATIC_DIR = Path(__file__).parent / "static"
+DATA_DIR = Path(__file__).parent / "data"
+CAPTURES_DIR = Path.cwd() / "captures"
 DEFAULT_IMG1 = DATA_DIR / "img1.png"
 DEFAULT_IMG2 = DATA_DIR / "img2.png"
 DEFAULT_VIDEO = DATA_DIR / "output.mp4"
@@ -68,7 +68,7 @@ def _pack_response(res: Result, images, cat: Catalog) -> dict:
     orbit, star_tex, meta_tex, sib1 = pack_textures_vectorised(res, cat)
 
     b64 = lambda arr: base64.b64encode(np.ascontiguousarray(arr).tobytes()).decode("ascii")  # noqa: E731
-    is_prop = p.propulsion_mode in ("thruster", "solar_sail")
+    is_prop = p.propulsion_mode == "solar_sail"
 
     packed_epochs = []
     for idx_e, e in enumerate(res.epochs):
@@ -79,8 +79,6 @@ def _pack_response(res: Result, images, cat: Catalog) -> dict:
             duration_years=float(e.duration_years),
             mode=e.mode,
             slew_s=float(e.slew_s),
-            thrust_n=float(e.thrust_n),
-            v_exhaust=float(e.v_exhaust),
         )
         if e.telemetry:
             entry["telemetry"] = e.telemetry
@@ -109,7 +107,7 @@ def _pack_response(res: Result, images, cat: Catalog) -> dict:
         "sib1_b64": b64(sib1),
         "star_idx_b64": b64(res.star_idx.astype(np.int32)),
         "planet_local_b64": b64(res.planet_local.astype(np.uint8)),
-        "version": 5,
+        "version": 6,
         "fit_source": SOURCE,
         "timing_fits": load_fits(),
         "fit_index_b64": b64(res.fit_index.astype("<u2")),
@@ -121,11 +119,17 @@ def _pack_response(res: Result, images, cat: Catalog) -> dict:
         "catalog_omega_b64": b64(res.catalog_omega.astype("<f8")),
         "physical_radius_b64": b64(res.physical_radius.astype("<f8")),
         "orbit_dir_b64": b64(res.orbit_dir.astype("<i1")),
-        "star_teff_rest_b64": b64(res.star_teff_rest.astype("<f4")),
-        "image_star_rgb_u8_b64": [b64(np.clip(np.rint(rgb * 255.0), 0, 255).astype("u1")) for rgb in res.image_star_rgb],
-        "image_teff_obs_u16_b64": [b64(np.clip(np.rint(teff), 1, 65535).astype("<u2")) for teff in res.image_teff_obs],
         "thumbnail_indices": thumb_indices,
-        "images_b64": [b64(np.rint(linear_to_srgb(images[j]) * 255).astype("u1")) for j in thumb_indices],
+        "images_b64": [
+            b64(
+                np.repeat(
+                    np.clip(np.rint(linear_to_srgb(to_luminance(images[j])) * 255.0), 0, 255).astype("u1")[..., None],
+                    3,
+                    axis=-1,
+                )
+            )
+            for j in thumb_indices
+        ],
     }
     if is_prop:
         out.update({
@@ -141,7 +145,7 @@ def _pack_response(res: Result, images, cat: Catalog) -> dict:
     return out
 
 
-def make_demo_pair(size: int = 128):
+def make_demo_pair(size: int = 32):
     """Load default img1.png and img2.png resized to (size, size) via Lanczos."""
     if DEFAULT_IMG1.exists() and DEFAULT_IMG2.exists():
         return load_pair(DEFAULT_IMG1.read_bytes(), DEFAULT_IMG2.read_bytes(), max_res=size)
@@ -188,7 +192,7 @@ def _override_params(default_params: Params, **overrides) -> Params:
 
 def create_app(
     default_params: Params,
-    default_res: int = 128,
+    default_res: int = 32,
     demos_dir: Path = DEMOS_DIR,
     captures_dir: Path | None = None,
 ) -> FastAPI:
@@ -352,11 +356,6 @@ def create_app(
         sail_area_m2: float | None = Form(None),
         sail_mass_kg: float | None = Form(None),
         sail_turn_rate_deg_s: float | None = Form(None),
-        thruster_max_n: float | None = Form(None),
-        thruster_isp_s: float | None = Form(None),
-        thruster_avail_power_kw: float | None = Form(None),
-        thruster_dry_mass_kg: float | None = Form(None),
-        thruster_prop_mass_kg: float | None = Form(None),
         response_format: str = Form("json"),
         demo_name: str | None = Form(None),
     ):
@@ -372,9 +371,6 @@ def create_app(
                 timelapse=timelapse, reveal=reveal, transition=transition, hold=hold,
                 video_fps=video_fps, propulsion_mode=propulsion_mode,
                 sail_area_m2=sail_area_m2, sail_mass_kg=sail_mass_kg, sail_turn_rate_deg_s=sail_turn_rate_deg_s,
-                thruster_max_n=thruster_max_n, thruster_isp_s=thruster_isp_s,
-                thruster_avail_power_kw=thruster_avail_power_kw,
-                thruster_dry_mass_kg=thruster_dry_mass_kg, thruster_prop_mass_kg=thruster_prop_mass_kg,
             )
             label = demo_name or (", ".join(Path(n).stem for n in names[:3]) + (f" (+{len(names)-3})" if len(names) > 3 else ""))
             return await run_in_threadpool(
@@ -402,11 +398,6 @@ def create_app(
         sail_area_m2: float | None = Form(None),
         sail_mass_kg: float | None = Form(None),
         sail_turn_rate_deg_s: float | None = Form(None),
-        thruster_max_n: float | None = Form(None),
-        thruster_isp_s: float | None = Form(None),
-        thruster_avail_power_kw: float | None = Form(None),
-        thruster_dry_mass_kg: float | None = Form(None),
-        thruster_prop_mass_kg: float | None = Form(None),
         response_format: str = Form("json"),
         demo_name: str | None = Form(None),
     ):
@@ -425,7 +416,7 @@ def create_app(
                 demo_input = save_input_file(blob, orig.name, demos_dir)
                 input_files = [str(demo_input)]
                 label = demo_name or orig.stem
-                source_kind = "simulator" if "orbit-studio" in orig.stem or "simulator" in orig.stem else "video"
+                source_kind = "video"
             else:
                 if not DEFAULT_VIDEO.exists():
                     raise ValueError("No default video available")
@@ -435,15 +426,12 @@ def create_app(
                 label = demo_name or "Default Video (output.mp4)"
                 source_kind = "default_video"
 
-            use_direct_video = direct_video if direct_video is not None else (source_kind == "simulator")
+            use_direct_video = direct_video if direct_video is not None else False
             p = _override_params(
                 default_params,
                 timelapse=timelapse, reveal=reveal, transition=transition, hold=hold,
                 video_fps=video_fps, direct_video=use_direct_video, propulsion_mode=propulsion_mode,
                 sail_area_m2=sail_area_m2, sail_mass_kg=sail_mass_kg, sail_turn_rate_deg_s=sail_turn_rate_deg_s,
-                thruster_max_n=thruster_max_n, thruster_isp_s=thruster_isp_s,
-                thruster_avail_power_kw=thruster_avail_power_kw,
-                thruster_dry_mass_kg=thruster_dry_mass_kg, thruster_prop_mass_kg=thruster_prop_mass_kg,
             )
             payload = await run_in_threadpool(
                 generate, None, res, p, None, blob, suffix, max_frames,
@@ -471,11 +459,6 @@ def create_app(
         sail_area_m2: float | None = Form(None),
         sail_mass_kg: float | None = Form(None),
         sail_turn_rate_deg_s: float | None = Form(None),
-        thruster_max_n: float | None = Form(None),
-        thruster_isp_s: float | None = Form(None),
-        thruster_avail_power_kw: float | None = Form(None),
-        thruster_dry_mass_kg: float | None = Form(None),
-        thruster_prop_mass_kg: float | None = Form(None),
         response_format: str = Form("json"),
         demo_name: str | None = Form(None),
     ):
@@ -485,9 +468,6 @@ def create_app(
                 timelapse=timelapse, reveal=reveal, transition=transition, hold=hold,
                 video_fps=video_fps, propulsion_mode=propulsion_mode,
                 sail_area_m2=sail_area_m2, sail_mass_kg=sail_mass_kg, sail_turn_rate_deg_s=sail_turn_rate_deg_s,
-                thruster_max_n=thruster_max_n, thruster_isp_s=thruster_isp_s,
-                thruster_avail_power_kw=thruster_avail_power_kw,
-                thruster_dry_mass_kg=thruster_dry_mass_kg, thruster_prop_mass_kg=thruster_prop_mass_kg,
             )
             label = demo_name or f"Demo Pair ({count} images)"
             input_files = [str(DEFAULT_IMG1), str(DEFAULT_IMG2)] if DEFAULT_IMG1.exists() else []

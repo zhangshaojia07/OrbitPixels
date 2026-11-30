@@ -1,14 +1,12 @@
-"""Vectorised inverse optics + physically constrained satellite propulsion & TTV epoch solver.
+"""Vectorised inverse optics + NASA ACS3 solar-sail observation-satellite epoch solver.
 
 Supports:
-  - 'thruster': NASA NEXT-C variable-mass gridded ion thruster observation satellites.
   - 'solar_sail': NASA ACS3 reference-calibrated solar sail observation satellites.
   - 'kepler_ttv': Legacy Kepler TTV frequency-extrapolation mode (preserved for tests).
 
-In propulsion modes, real planetary orbital periods remain strictly unchanged.
-Each transition's physical timelapse duration emerges directly from the selected
-propulsion model's capabilities and the accumulated relative phase required to
-form the next image.
+In solar_sail mode, real planetary orbital periods remain strictly unchanged.
+Each transition's physical timelapse duration emerges directly from the solar sail's
+radiation-pressure capabilities and the relative phase required to form the next frame.
 """
 
 from __future__ import annotations
@@ -28,7 +26,6 @@ from .propulsion import (
     AU_M,
     C_LIGHT,
     DAY_SEC,
-    G0_SI,
     L_SUN_W,
     YEAR_SEC,
     d_log1prel,
@@ -37,8 +34,6 @@ from .propulsion import (
     sail_angle_from_ratio,
     sail_k_max,
     satellite_orbit_bounds,
-    select_thruster_operating_point,
-    thruster_advance,
 )
 from .scene import Params
 
@@ -197,60 +192,6 @@ def _solve_sail_slab(
         b[idx] = np.where(done, bi, np.where(in_bracket, b_new, 0.5 * (lo[idx] + hi[idx])))
         active[idx[done]] = False
     return b.reshape(shape)
-
-
-def _solve_thruster_slab(
-    w0: np.ndarray,
-    mu: np.ndarray,
-    m0: np.ndarray,
-    sig_lo: np.ndarray,
-    sig_hi: np.ndarray,
-    residual: np.ndarray,
-    thrust_n: float,
-    v_exhaust: float,
-    dur_s: float,
-    reveal_s: float,
-) -> np.ndarray:
-    """Solve exact signed burn duration sigma in [sig_lo, sig_hi] with active-set Newton."""
-    shape = w0.shape
-    w0_f = w0.ravel()
-    mu_f = mu.ravel()
-    m0_f = m0.ravel()
-    lo = sig_lo.ravel().copy()
-    hi = sig_hi.ravel().copy()
-    res_f = residual.ravel()
-
-    v0 = np.cbrt(mu_f * w0_f)
-    slope0 = np.maximum((3.0 * v0 * v0 * thrust_n / (mu_f * m0_f)) * (dur_s + reveal_s), 1e-30)
-    sig = np.clip(res_f / slope0, lo, hi)
-    active = np.ones(w0_f.shape, dtype=bool)
-
-    for _ in range(20):
-        if not np.any(active):
-            break
-        idx = np.flatnonzero(active)
-        wi = w0_f[idx]
-        mui = mu_f[idx]
-        m0i = m0_f[idx]
-        si = sig[idx]
-        tau = np.minimum(np.abs(si), dur_s)
-        dth_burn, w1, m1 = thruster_advance(wi, mui, m0i, thrust_n, v_exhaust, si, tau)
-        # Cancellation-free shift: (wi*tau - dth_burn) + (wi - w1)*(dur_s - tau + reveal_s)
-        coast_plus_rev = np.maximum(dur_s - tau, 0.0) + reveal_s
-        shift = (wi * tau - dth_burn) + (wi - w1) * coast_plus_rev
-        f = shift - res_f[idx]
-        below = f < 0.0
-        lo[idx] = np.where(below, np.maximum(lo[idx], si), lo[idx])
-        hi[idx] = np.where(below, hi[idx], np.minimum(hi[idx], si))
-        done = (np.abs(f) <= 1e-9) | ((hi[idx] - lo[idx]) <= 1e-11 * np.maximum(np.abs(si), 1.0))
-        v1 = np.cbrt(mui * w1)
-        lever = np.maximum(coast_plus_rev, 1e-9)
-        df = np.maximum((3.0 * v1 * v1 * thrust_n / np.maximum(mui * m1, 1e-30)) * lever, 1e-30)
-        sig_new = si - f / df
-        in_bracket = (sig_new > lo[idx]) & (sig_new < hi[idx])
-        sig[idx] = np.where(done, si, np.where(in_bracket, sig_new, 0.5 * (lo[idx] + hi[idx])))
-        active[idx[done]] = False
-    return sig.reshape(shape)
 
 
 def _wrap_residual_in_span(
@@ -429,216 +370,6 @@ def _solve_sail_transition(
     return float(D), float(slew), b_sol, telemetry
 
 
-def _solve_thruster_transition(
-    alpha_target: np.ndarray,
-    phase: np.ndarray,
-    omega_p: np.ndarray,
-    omega_s: np.ndarray,
-    omega_s_min: np.ndarray,
-    omega_s_max: np.ndarray,
-    mu: np.ndarray,
-    mass_cur: np.ndarray,
-    impulse_used: np.ndarray,
-    reveal_s: float,
-    params: Params,
-    remaining_transitions: int,
-    pool: ThreadPoolExecutor | None,
-) -> tuple[float, float, float, np.ndarray, dict]:
-    """Compute minimum shared physical duration D (s) and signed burn duration sigma per pixel."""
-    prev_angle = (phase + np.pi) % TAU - np.pi
-    sign = np.where(np.abs(alpha_target - prev_angle) <= np.abs(-alpha_target - prev_angle), 1.0, -1.0)
-    theta_goal = sign * alpha_target
-
-    op = select_thruster_operating_point(
-        params.thruster_avail_power_kw,
-        params.thruster_max_n,
-        params.thruster_isp_s,
-        params.thruster_power_kw,
-    )
-    v_exhaust = G0_SI * op.isp_s
-
-    if not op.feasible or op.thrust_n <= 0.0:
-        return (
-            reveal_s,
-            0.0,
-            v_exhaust,
-            np.zeros_like(omega_s),
-            dict(
-                propulsion_mode="thruster",
-                feasible=False,
-                reason=op.label,
-                operating_point=op.label,
-                thrust_n=0.0,
-                power_kw=op.power_kw,
-                duration_s=float(reveal_s),
-                duration_days=float(reveal_s / DAY_SEC),
-                duration_years=float(reveal_s / YEAR_SEC),
-            ),
-        )
-
-    F = op.thrust_n
-    mdot = F / v_exhaust
-    m_rem = np.maximum(mass_cur - params.thruster_dry_mass_kg, 0.0)
-    j_rem = np.maximum(params.thruster_max_impulse_ns - impulse_used, 0.0)
-    tau_fuel = np.minimum(m_rem / mdot, j_rem / F)
-
-    if float(np.min(tau_fuel)) <= 1e-6:
-        return (
-            reveal_s,
-            F,
-            v_exhaust,
-            np.zeros_like(omega_s),
-            dict(
-                propulsion_mode="thruster",
-                feasible=False,
-                reason="Insufficient remaining xenon propellant or lifetime total impulse (refuelling required)",
-                operating_point=op.label,
-                thrust_n=F,
-                power_kw=op.power_kw,
-                duration_s=float(reveal_s),
-                duration_days=float(reveal_s / DAY_SEC),
-                duration_years=float(reveal_s / YEAR_SEC),
-                propellant_remaining_min_kg=float(np.min(m_rem)),
-            ),
-        )
-
-    tau_budget = tau_fuel / max(1, remaining_transitions)
-
-    v0 = np.cbrt(mu * omega_s)
-    v_min = np.cbrt(mu * omega_s_min)
-    v_max = np.cbrt(mu * omega_s_max)
-    dv_pro_max = np.maximum(v0 - v_min, 0.0)
-    dv_retro_max = np.maximum(v_max - v0, 0.0)
-    tau_pro_rad = (mass_cur / mdot) * (-np.expm1(-dv_pro_max / v_exhaust))
-    tau_retro_rad = (mass_cur / mdot) * (-np.expm1(-dv_retro_max / v_exhaust))
-
-    tau_pro_cap = np.minimum(tau_budget, tau_pro_rad)
-    tau_retro_cap = np.minimum(tau_budget, tau_retro_rad)
-
-    def headroom_subset(D: float, ws, mui, mi, tpro, tret):
-        sig_hi = np.minimum(D, tpro)
-        sig_lo = -np.minimum(D, tret)
-        dth_hi, w_hi, _ = thruster_advance(ws, mui, mi, F, v_exhaust, sig_hi, D)
-        dth_lo, w_lo, _ = thruster_advance(ws, mui, mi, F, v_exhaust, sig_lo, D)
-        base = ws * (D + reveal_s)
-        pos_span = np.maximum(base - (dth_hi + w_hi * reveal_s), 0.0)
-        neg_span = np.maximum((dth_lo + w_lo * reveal_s) - base, 0.0)
-        return float(np.min(pos_span + neg_span)), sig_lo, sig_hi, neg_span, pos_span
-
-    wdot0 = np.maximum(3.0 * v0 * v0 * F / np.maximum(mu * mass_cur, 1e-30), 1e-30)
-    tau_eff_cap = np.maximum(tau_pro_cap + tau_retro_cap, 1e-9)
-    d_burn_lim = TAU / np.maximum(wdot0 * tau_eff_cap, 1e-30) + 0.5 * np.maximum(tau_pro_cap, tau_retro_cap)
-    d_time_lim = -reveal_s + np.sqrt(reveal_s * reveal_s + 2.0 * np.pi / wdot0)
-    d_est_arr = np.maximum(d_burn_lim, d_time_lim)
-
-    ws_f = omega_s.ravel()
-    mu_f = mu.ravel()
-    mc_f = mass_cur.ravel()
-    tp_f = tau_pro_cap.ravel()
-    tr_f = tau_retro_cap.ravel()
-    if ws_f.size > 256:
-        top_d = np.argpartition(d_est_arr.ravel(), -128)[-128:]
-        top_c = np.argpartition(tau_eff_cap.ravel(), 128)[:128]
-        sub = np.unique(np.concatenate([top_d, top_c]))
-    else:
-        sub = np.arange(ws_f.size)
-
-    d_est = float(np.max(d_est_arr))
-    d_lo = max(1.0, 0.25 * d_est)
-    d_hi = max(60.0, 1.25 * d_est)
-    req_span = TAU + 1e-3
-    feasible = True
-    for _ in range(40):
-        hr, *_ = headroom_subset(d_hi, ws_f[sub], mu_f[sub], mc_f[sub], tp_f[sub], tr_f[sub])
-        if hr >= req_span:
-            break
-        d_hi *= 2.0
-        if d_hi > 1e14:
-            feasible = False
-            break
-
-    if feasible:
-        hr_lo, *_ = headroom_subset(d_lo, ws_f[sub], mu_f[sub], mc_f[sub], tp_f[sub], tr_f[sub])
-        if hr_lo >= req_span:
-            d_hi = d_lo
-            d_lo = max(1.0, d_lo * 0.1)
-        for _ in range(18):
-            mid = 0.5 * (d_lo + d_hi)
-            hr_m, *_ = headroom_subset(mid, ws_f[sub], mu_f[sub], mc_f[sub], tp_f[sub], tr_f[sub])
-            if hr_m >= req_span:
-                d_hi = mid
-            else:
-                d_lo = mid
-        for _ in range(12):
-            hr_all, sig_lo, sig_hi, neg_span, pos_span = headroom_subset(d_hi, omega_s, mu, mass_cur, tau_pro_cap, tau_retro_cap)
-            if hr_all >= req_span:
-                break
-            d_hi *= 1.25
-    else:
-        _, sig_lo, sig_hi, neg_span, pos_span = headroom_subset(d_hi, omega_s, mu, mass_cur, tau_pro_cap, tau_retro_cap)
-
-    D = d_hi
-    natural = np.remainder(phase + (omega_p - omega_s) * (D + reveal_s), TAU)
-    residual = _wrap_residual_in_span(theta_goal, natural, neg_span, pos_span)
-
-    H = omega_s.shape[0]
-    if pool is not None and omega_s.size >= 16384:
-        n_chunks = min(H, max(4, (os.cpu_count() or 4) * 2))
-        splits = np.array_split(np.arange(H), n_chunks)
-        futs = [
-            pool.submit(
-                _solve_thruster_slab,
-                omega_s[s], mu[s], mass_cur[s], sig_lo[s], sig_hi[s], residual[s],
-                F, v_exhaust, D, reveal_s,
-            )
-            for s in splits if len(s) > 0
-        ]
-        sig_sol = np.vstack([f.result() for f in futs])
-    else:
-        sig_sol = _solve_thruster_slab(
-            omega_s, mu, mass_cur, sig_lo, sig_hi, residual, F, v_exhaust, D, reveal_s
-        )
-
-    # Compute rich Thruster telemetry
-    _, w_end, m_end = thruster_advance(omega_s, mu, mass_cur, F, v_exhaust, sig_sol, D)
-    burn_s = np.abs(sig_sol)
-    prop_used = mass_cur - m_end
-    prop_rem = np.maximum(m_end - params.thruster_dry_mass_kg, 0.0)
-    dv_ms = v_exhaust * np.log(mass_cur / np.maximum(m_end, 1e-9))
-    impulse_ns = F * burn_s
-    dw_pct = (w_end / omega_s - 1.0) * 100.0
-    manoeuvring = burn_s > 1e-3
-    bn_flat = int(np.argmax(burn_s))
-
-    telemetry = dict(
-        propulsion_mode="thruster",
-        feasible=feasible,
-        operating_point=op.label,
-        duration_s=float(D),
-        duration_days=float(D / DAY_SEC),
-        duration_years=float(D / YEAR_SEC),
-        thrust_n=float(F),
-        isp_s=float(op.isp_s),
-        power_kw=float(op.power_kw),
-        manoeuvring_count=int(np.sum(manoeuvring)),
-        total_satellites=int(omega_s.size),
-        max_delta_omega_sat_pct=float(np.max(np.abs(dw_pct))),
-        mean_delta_omega_sat_pct=float(np.mean(np.abs(dw_pct))),
-        max_burn_days=float(np.max(burn_s) / DAY_SEC),
-        mean_burn_days=float(np.mean(burn_s) / DAY_SEC),
-        max_dv_ms=float(np.max(dv_ms)),
-        mean_dv_ms=float(np.mean(dv_ms)),
-        max_prop_used_kg=float(np.max(prop_used)),
-        mean_prop_used_kg=float(np.mean(prop_used)),
-        total_prop_used_kg=float(np.sum(prop_used)),
-        min_prop_remaining_kg=float(np.min(prop_rem)),
-        mean_prop_remaining_kg=float(np.mean(prop_rem)),
-        max_impulse_ns=float(np.max(impulse_ns)),
-        bottleneck_pixel=bn_flat,
-    )
-    return float(D), float(F), float(v_exhaust), sig_sol, telemetry
-
-
 def solve_propulsion_evolution(
     targets: list[np.ndarray],
     params: Params,
@@ -653,13 +384,13 @@ def solve_propulsion_evolution(
     planet_names: list[str] | None = None,
     progress_cb=None,
 ) -> Result:
-    """Multi-image observation-satellite solver under ACS3 Solar Sail or NEXT-C Thruster constraints."""
+    """Multi-frame observation-satellite solver under NASA ACS3 Solar Sail constraints."""
     started = time.perf_counter()
-    mode = params.propulsion_mode
+    mode = "solar_sail"
     shape = targets[0].shape
     n_imgs = len(targets)
 
-    # Precompute optical target angles ONCE per image (planet visual orbit R0 is fixed!)
+    # Precompute optical target angles ONCE per frame (planet visual orbit R0 is fixed!)
     n_workers = min(8, os.cpu_count() or 4)
     use_pool = targets[0].size >= 16384 or n_imgs >= 8
     pool = ThreadPoolExecutor(max_workers=n_workers) if use_pool else None
@@ -686,14 +417,6 @@ def solve_propulsion_evolution(
 
         phase = np.zeros(shape, dtype=np.float64)
         turns = np.zeros(shape, dtype=np.int64)
-        mass_init_kg = (
-            float(params.thruster_dry_mass_kg + params.thruster_prop_mass_kg)
-            if mode == "thruster"
-            else float(params.sail_mass_kg)
-        )
-        mass_cur = np.full(shape, mass_init_kg, dtype=np.float64)
-        impulse_used = np.zeros(shape, dtype=np.float64)
-        dv_cum = np.zeros(shape, dtype=np.float64)
         years = 0.0
         screen = 0.0
         epochs: list[Epoch] = []
@@ -710,11 +433,9 @@ def solve_propulsion_evolution(
             screen_duration: float,
             prop_param: np.ndarray | None = None,
             slew_s: float = 0.0,
-            thrust_n: float = 0.0,
-            v_exhaust: float = 0.0,
             telemetry: dict | None = None,
         ):
-            nonlocal phase, turns, omega_s, mass_cur, years, screen
+            nonlocal phase, turns, omega_s, years, screen
             dur_yr = duration_s / YEAR_SEC
             omega_app_start = (omega_planet_si - omega_s) * YEAR_SEC
             ep = Epoch(
@@ -732,9 +453,6 @@ def solve_propulsion_evolution(
                 mu=mu_si,
                 prop_param=prop_param,
                 slew_s=slew_s,
-                mass_start=mass_cur if mode == "thruster" else None,
-                thrust_n=thrust_n,
-                v_exhaust=v_exhaust,
                 telemetry=telemetry,
             )
             epochs.append(ep)
@@ -742,10 +460,8 @@ def solve_propulsion_evolution(
                 kind=kind, image=image, epoch=len(epochs) - 1,
                 start=screen, end=screen + screen_duration,
             ))
-            phase, turns, _, w_s_next, m_next = ep.at_full(1.0)
+            phase, turns, _, w_s_next = ep.at_full(1.0)
             omega_s = w_s_next
-            if m_next is not None:
-                mass_cur = m_next
             years += dur_yr
             screen += screen_duration
 
@@ -756,45 +472,20 @@ def solve_propulsion_evolution(
         for j in range(n_imgs):
             trans_d, rev_d, hold_d = _step_durations(params, j)
             if j > 0:
-                rem_trans = max(1, n_imgs - j)
-                if mode == "solar_sail":
-                    dur_s, slew_s, b_sol, tel = _solve_sail_transition(
-                        alphas[j], phase, omega_planet_si, omega_s,
-                        omega_s_min, omega_s_max, mu_si, l_star_lsun, k_max,
-                        reveal_s, params, pool,
-                    )
-                    if not tel.get("feasible", True):
-                        all_feasible = False
-                        infeasible_reasons.append(tel.get("reason", "Solar sail infeasible"))
-                    if star_names is not None and "bottleneck_pixel" in tel:
-                        bi = tel["bottleneck_pixel"]
-                        tel["bottleneck_star"] = star_names[bi]
-                        tel["bottleneck_planet"] = planet_names[bi] if planet_names else ""
-                    transitions_telemetry.append(tel)
-                    add_epoch("migration", j, dur_s, trans_d, prop_param=b_sol, slew_s=slew_s, telemetry=tel)
-                else:
-                    dur_s, thrust_n, v_ex, sig_sol, tel = _solve_thruster_transition(
-                        alphas[j], phase, omega_planet_si, omega_s,
-                        omega_s_min, omega_s_max, mu_si, mass_cur, impulse_used,
-                        reveal_s, params, rem_trans, pool,
-                    )
-                    if not tel.get("feasible", True):
-                        all_feasible = False
-                        infeasible_reasons.append(tel.get("reason", "Thruster infeasible"))
-                    if star_names is not None and "bottleneck_pixel" in tel:
-                        bi = tel["bottleneck_pixel"]
-                        tel["bottleneck_star"] = star_names[bi]
-                        tel["bottleneck_planet"] = planet_names[bi] if planet_names else ""
-                    burn_abs = np.abs(sig_sol)
-                    impulse_used = impulse_used + thrust_n * burn_abs
-                    transitions_telemetry.append(tel)
-                    m_before = mass_cur
-                    add_epoch(
-                        "migration", j, dur_s, trans_d,
-                        prop_param=sig_sol, thrust_n=thrust_n, v_exhaust=v_ex, telemetry=tel,
-                    )
-                    if v_ex > 0:
-                        dv_cum = dv_cum + v_ex * np.log(m_before / np.maximum(mass_cur, 1e-9))
+                dur_s, slew_s, b_sol, tel = _solve_sail_transition(
+                    alphas[j], phase, omega_planet_si, omega_s,
+                    omega_s_min, omega_s_max, mu_si, l_star_lsun, k_max,
+                    reveal_s, params, pool,
+                )
+                if not tel.get("feasible", True):
+                    all_feasible = False
+                    infeasible_reasons.append(tel.get("reason", "Solar sail infeasible"))
+                if star_names is not None and "bottleneck_pixel" in tel:
+                    bi = tel["bottleneck_pixel"]
+                    tel["bottleneck_star"] = star_names[bi]
+                    tel["bottleneck_planet"] = planet_names[bi] if planet_names else ""
+                transitions_telemetry.append(tel)
+                add_epoch("migration", j, dur_s, trans_d, prop_param=b_sol, slew_s=slew_s, telemetry=tel)
 
             rev_phys_s = t0_s if j == 0 else reveal_s
             add_epoch("reveal", j, rev_phys_s, rev_d)
@@ -825,27 +516,11 @@ def solve_propulsion_evolution(
         beta_srp_max=float(np.max(beta_srp)),
         r_sat_min_au=float(np.min(r_sat_initial) / AU_M),
         r_sat_max_au=float(np.max(r_sat_final) / AU_M),
+        sail_area_m2=float(params.sail_area_m2),
+        sail_mass_kg=float(params.sail_mass_kg),
+        sail_a_char_ref_mm_s2=float(params.sail_a_char_ref * 1e3),
+        sail_turn_rate_deg_s=float(params.sail_turn_rate_deg_s),
     )
-    if mode == "thruster":
-        prop_total_used = mass_init_kg - mass_cur
-        prop_rem_final = np.maximum(mass_cur - params.thruster_dry_mass_kg, 0.0)
-        summary.update(
-            initial_mass_kg=mass_init_kg,
-            dry_mass_kg=float(params.thruster_dry_mass_kg),
-            initial_propellant_kg=float(params.thruster_prop_mass_kg),
-            max_propellant_used_kg=float(np.max(prop_total_used)),
-            mean_propellant_used_kg=float(np.mean(prop_total_used)),
-            min_propellant_remaining_kg=float(np.min(prop_rem_final)),
-            max_cumulative_dv_ms=float(np.max(dv_cum)),
-            max_total_impulse_ns=float(np.max(impulse_used)),
-        )
-    else:
-        summary.update(
-            sail_area_m2=float(params.sail_area_m2),
-            sail_mass_kg=float(params.sail_mass_kg),
-            sail_a_char_ref_mm_s2=float(params.sail_a_char_ref * 1e3),
-            sail_turn_rate_deg_s=float(params.sail_turn_rate_deg_s),
-        )
 
     res = Result(
         params, shape, R0, epochs, timeline, formations, targets,
@@ -861,9 +536,6 @@ def solve_propulsion_evolution(
     res.a_planet_si = a_planet_si
     res.r_sat_min_m = r_min
     res.r_sat_max_m = r_max
-    res.mass_final_kg = mass_cur
-    res.cumulative_dv_ms = dv_cum
-    res.cumulative_impulse_ns = impulse_used
     return res
 
 
@@ -906,7 +578,7 @@ def timing_parameters(target, phase, omega, initial, R0, reveal, period_fraction
     for sign in (1, -1):
         residual = (natural - sign * alpha + np.pi) % TAU - np.pi
         lo, hi = lower.copy(), upper.copy()
-        for _ in range(48):
+        for _ in range(52):
             mid = (lo + hi) / 2
             final = omega * np.exp(mid)
             shift = duration * (omega * exprel(mid) - mean_frequency) + reveal * (final - initial)

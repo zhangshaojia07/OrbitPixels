@@ -14,37 +14,12 @@ def state_at(result,t):
         return result.phi+result.omega*t,result.a_rs,result.z_cam
     _,e,u,_=clock_at(result,t)
     theta,_,omega=e.at(u)
-    if getattr(e, 'mode', 'kepler_ttv') in ('thruster', 'solar_sail'):
+    if getattr(e, 'mode', 'kepler_ttv') == 'solar_sail':
         radius = result.R0
     else:
         radius=result.R0*(result.initial_omega/omega)**(2/3)
     orbit_dir=getattr(result,'orbit_dir',1)
     return theta*orbit_dir,radius,eclipse_camera(radius,result.rp_rs,result.params.eclipse_ratio)[0]
-
-
-def star_rgb_at(result, t):
-    """Return star linear RGB (H, W, 3) at playback time t.
-
-    Stars keep their intrinsic rest-frame colour (beta = 0) during sync and
-    slow orbital time-lapse, and show each frame's Doppler-shifted colour cleanly
-    at the formed timestamps (and continuously during 30/60 fps video playback)
-    with no fade in/out flashing.
-    """
-    if not hasattr(result, 'image_star_rgb') or not result.image_star_rgb:
-        return result.star_rgb
-    rest = getattr(result, 'star_rgb_rest', result.star_rgb)
-    seg, _, u, _ = clock_at(result, t)
-    kind = seg['kind']
-    j = int(seg['image'])
-    span = max(1e-12, float(seg['end'] - seg['start']))
-
-    is_direct = bool(getattr(result.params, 'direct_video', False))
-    if kind == 'sync':
-        return rest
-    if kind == 'hold' or is_direct or span < 0.25 or (kind == 'reveal' and u >= 1.0 - 1e-6):
-        disp_j = max(0, j - 1) if (kind == 'migration' and (is_direct or span < 0.25)) else j
-        return result.image_star_rgb[disp_j]
-    return rest
 
 
 def render_cells(result: Result, t: float, px_per_cell: int = 4) -> np.ndarray:
@@ -63,7 +38,7 @@ def render_cells(result: Result, t: float, px_per_cell: int = 4) -> np.ndarray:
     a = radius.reshape(P, 1)
     rp = result.rp_rs.reshape(P, 1)
     z_cam = camera.reshape(P, 1)
-    srgb = star_rgb_at(result, t).reshape(P, 1, 3)
+    srgb = result.star_rgb.reshape(P, 1, 3)
 
     # Projected star (radius 1 at origin) with quadratic limb darkening
     r2_star = lx_f * lx_f + ly_f * ly_f

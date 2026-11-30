@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, UnidentifiedImageError
-from .paths import find_ffmpeg
 from .scene import srgb_to_linear
 
 VIDEO_SUFFIXES = {'.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v', '.gif'}
@@ -18,7 +17,7 @@ def is_video_filename(name: str) -> bool:
     return Path(name).suffix.lower() in VIDEO_SUFFIXES
 
 
-def load_video_frames(source, max_res=128, fps=30.0, max_frames=None, suffix='.mp4'):
+def load_video_frames(source, max_res=32, fps=30.0, max_frames=None, suffix='.mp4'):
     """Extract all frames from a local video file or bytes via ffmpeg."""
     if not 1 <= max_res <= 1024:
         raise ValueError('Resolution must be between 1 and 1024')
@@ -26,7 +25,7 @@ def load_video_frames(source, max_res=128, fps=30.0, max_frames=None, suffix='.m
         raise ValueError('Video FPS must be between 1 and 120')
     if max_frames is not None and max_frames < 1:
         raise ValueError('Max video frames must be positive')
-    ffmpeg = find_ffmpeg()
+    ffmpeg = shutil.which('ffmpeg')
     if not ffmpeg:
         raise ValueError('ffmpeg is required to decode local video files')
 
@@ -69,7 +68,7 @@ def load_video_frames(source, max_res=128, fps=30.0, max_frames=None, suffix='.m
             os.unlink(tmp_path)
 
 
-def load_images(blobs, max_res=128):
+def load_images(blobs, max_res=32):
     if not 1 <= max_res <= 1024:
         raise ValueError('Resolution must be between 1 and 1024')
     if not blobs:
@@ -91,6 +90,6 @@ def load_images(blobs, max_res=128):
               dtype=np.float64) / 255) for im in decoded]
 
 
-def load_pair(data1, data2, max_res=128):
+def load_pair(data1, data2, max_res=32):
     """Compatibility helper for callers loading the original sample pair."""
     return tuple(load_images([data1, data2], max_res))

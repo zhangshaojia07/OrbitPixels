@@ -21,16 +21,16 @@ from pathlib import Path
 import numpy as np
 
 from .catalog import Catalog
+from .catalog_solver import to_luminance
 from .optics import visual_orbit
-from .paths import runtime_root
 from .scene import Params, linear_to_srgb
 from .solver import DAY_SEC, TWO_PI, Result
 from .timing import SOURCE, load_fits
 
 MAGIC = b"ORBITBN1"
-CACHE_FORMAT_VERSION = 5
+CACHE_FORMAT_VERSION = 6
 
-PROJECT_ROOT = runtime_root()
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEMOS_DIR = PROJECT_ROOT / "demos"
 INPUTS_DIR = DEMOS_DIR / "inputs"
 CACHE_DIR = DEMOS_DIR / "cache"
@@ -89,13 +89,6 @@ def compute_cache_key(
         "sail_mass_kg": round(float(params.sail_mass_kg), 6),
         "sail_a_char_ref": round(float(params.sail_a_char_ref), 10),
         "sail_turn_rate_deg_s": round(float(params.sail_turn_rate_deg_s), 6),
-        "thruster_max_n": round(float(params.thruster_max_n), 6),
-        "thruster_isp_s": round(float(params.thruster_isp_s), 6),
-        "thruster_power_kw": round(float(params.thruster_power_kw), 6),
-        "thruster_avail_power_kw": round(float(params.thruster_avail_power_kw), 6),
-        "thruster_dry_mass_kg": round(float(params.thruster_dry_mass_kg), 6),
-        "thruster_prop_mass_kg": round(float(params.thruster_prop_mass_kg), 6),
-        "thruster_max_impulse_ns": round(float(params.thruster_max_impulse_ns), 2),
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:20]
@@ -179,9 +172,8 @@ def build_binary_bundle_bytes(res: Result, images: list[np.ndarray], cat: Catalo
     add_buf("catalog_omega", res.catalog_omega, "f8")
     add_buf("physical_radius", res.physical_radius, "f8")
     add_buf("orbit_dir", res.orbit_dir, "i1")
-    add_buf("star_teff_rest", res.star_teff_rest, "f4")
 
-    is_prop = p.propulsion_mode in ("thruster", "solar_sail")
+    is_prop = p.propulsion_mode == "solar_sail"
     if is_prop:
         add_buf("omega_planet_si", res.omega_planet_si, "f8")
         add_buf("omega_sat_initial", res.omega_sat_initial, "f8")
@@ -201,8 +193,6 @@ def build_binary_bundle_bytes(res: Result, images: list[np.ndarray], cat: Catalo
             "duration_years": float(e.duration_years),
             "mode": e.mode,
             "slew_s": float(e.slew_s),
-            "thrust_n": float(e.thrust_n),
-            "v_exhaust": float(e.v_exhaust),
         }
         if e.telemetry:
             entry["telemetry"] = e.telemetry
@@ -220,21 +210,18 @@ def build_binary_bundle_bytes(res: Result, images: list[np.ndarray], cat: Catalo
                 entry["q_buf"] = key
         packed_epochs.append(entry)
 
-    # Pack all frames into two contiguous typed buffers (huge speedup + tiny header)
-    rgb_u8_stack = np.stack(
-        [np.clip(np.rint(rgb * 255.0), 0, 255).astype(np.uint8) for rgb in res.image_star_rgb],
-        axis=0,
-    )
-    teff_u16_stack = np.stack(
-        [np.clip(np.rint(teff), 1, 65535).astype("<u2") for teff in res.image_teff_obs],
-        axis=0,
-    )
+    # Pack greyscale thumbnails into a contiguous buffer
     thumbs_u8_stack = np.stack(
-        [np.clip(np.rint(linear_to_srgb(images[j]) * 255.0), 0, 255).astype(np.uint8) for j in thumb_indices],
+        [
+            np.repeat(
+                np.clip(np.rint(linear_to_srgb(to_luminance(images[j])) * 255.0), 0, 255).astype(np.uint8)[..., None],
+                3,
+                axis=-1,
+            )
+            for j in thumb_indices
+        ],
         axis=0,
     )
-    add_buf("image_star_rgb_u8", rgb_u8_stack, "u1")
-    add_buf("image_teff_obs_u16", teff_u16_stack, "u2")
     add_buf("thumbs_rgb_u8", thumbs_u8_stack, "u1")
 
     header = {

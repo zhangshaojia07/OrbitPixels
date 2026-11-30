@@ -10,7 +10,7 @@
 
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { evolvedState, dopplerStateAt, formatDopplerSpeed, timingReadout, TAU } from './kinematics.js';
+import { evolvedState, timingReadout, TAU } from './kinematics.js';
 
 const ORBIT_FOV = 42.0;
 
@@ -397,13 +397,12 @@ export class SystemView3D {
     const o4 = idx * 4;
     this.index=idx;
     const birth=evolvedState(data,t,idx);
-    const doppler=dopplerStateAt(data,t,idx);
 
     const phi = data.orbit[o4];
     const omega = data.orbit[o4 + 1];
     const aRs = birth.aRs;
     const rpRs = data.orbit[o4 + 3];
-    const starRgb = doppler.rgb;
+    const starRgb = [data.star[o4], data.star[o4 + 1], data.star[o4 + 2]];
     const seed = data.star[o4 + 3];
     const zCam = birth.zCam;
     const primaryLocal = data.planetLocal[idx];
@@ -476,10 +475,10 @@ export class SystemView3D {
       this.exomoon = null;
     }
 
-    // Observation satellite (Solar Sail or Ion Thruster) in 3D view
-    if (data.propulsionMode === 'solar_sail' || data.propulsionMode === 'thruster') {
+    // Observation satellite (NASA ACS3 Solar Sail) in 3D view
+    if (data.propulsionMode === 'solar_sail') {
       const satOrbitR = Math.max(aRs * 1.48, maxA * 1.15);
-      const satRing = makeOrbitRing(satOrbitR, data.propulsionMode === 'solar_sail' ? 0xfbbf24 : 0x38bdf8, 0.42);
+      const satRing = makeOrbitRing(satOrbitR, 0xfbbf24, 0.42);
       this.dynamicGroup.add(satRing);
 
       const satGroup = new THREE.Group();
@@ -488,48 +487,25 @@ export class SystemView3D {
       const bus = new THREE.Mesh(new THREE.BoxGeometry(satScale * 0.5, satScale * 0.35, satScale * 0.5), busMat);
       satGroup.add(bus);
 
-      let sailMesh = null;
-      let plumeMesh = null;
-      if (data.propulsionMode === 'solar_sail') {
-        // ACS3 reflective square composite solar sail diamond
-        const sailGeo = new THREE.PlaneGeometry(satScale * 3.4, satScale * 3.4);
-        const sailMat = new THREE.MeshBasicMaterial({
-          color: 0xfde68a,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0,
-        });
-        sailMesh = new THREE.Mesh(sailGeo, sailMat);
-        sailMesh.rotation.z = Math.PI / 4;
-        satGroup.add(sailMesh);
-      } else {
-        // NEXT-C ion thruster spacecraft: solar arrays + glowing cyan xenon plume
-        const panelMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6, side: THREE.DoubleSide, transparent: true, opacity: 0 });
-        const panel = new THREE.Mesh(new THREE.PlaneGeometry(satScale * 3.2, satScale * 0.55), panelMat);
-        panel.rotation.x = Math.PI / 2;
-        satGroup.add(panel);
+      // ACS3 reflective square composite solar sail diamond
+      const sailGeo = new THREE.PlaneGeometry(satScale * 3.4, satScale * 3.4);
+      const sailMat = new THREE.MeshBasicMaterial({
+        color: 0xfde68a,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+      });
+      const sailMesh = new THREE.Mesh(sailGeo, sailMat);
+      sailMesh.rotation.z = Math.PI / 4;
+      satGroup.add(sailMesh);
 
-        const plumeGeo = new THREE.ConeGeometry(satScale * 0.28, satScale * 1.8, 12);
-        plumeGeo.rotateZ(Math.PI / 2);
-        const plumeMat = new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
-          transparent: true,
-          opacity: 0,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        plumeMesh = new THREE.Mesh(plumeGeo, plumeMat);
-        plumeMesh.position.x = -satScale * 1.1;
-        satGroup.add(plumeMesh);
-      }
       this.dynamicGroup.add(satGroup);
       this.satellite = {
         group: satGroup,
         ring: satRing,
         baseRadius: satOrbitR,
         sailMesh,
-        plumeMesh,
-        mode: data.propulsionMode,
+        mode: 'solar_sail',
       };
       if (satOrbitR > maxA) maxA = satOrbitR;
     }
@@ -566,7 +542,6 @@ export class SystemView3D {
     this.metricsEl.innerHTML = `
       <div style="color:#4cc9f0;font-weight:600">${p.name} (${typeNames[p.ptype] || 'Planet'}${moonStr})</div>
       <div>Star: ${s.teff} K · ${s.st_rad} R☉ · ${massStr} · ${lumStr}</div>
-      <div id="hud-doppler" style="color:#ffd166;font-weight:600"></div>
       <div style="color:#a7f3d0">${s.src} · ${distStr}</div>
       <div>Size: ${p.rade} R⊕ · R_p/R★ = ${p.rp.toFixed(4)}</div>
       <div>Orbit (fixed): P = ${p.per.toFixed(2)} d · a = ${p.a.toFixed(2)} R★</div>
@@ -639,9 +614,7 @@ export class SystemView3D {
     this.coronaMat.uniforms.uTime.value = animTime;
 
     const state=evolvedState(this.data,t,this.index);
-    const doppler=dopplerStateAt(this.data,t,this.index);
-    const [sr, sg, sb] = doppler.rgb;
-    this.primaryOrbit.starRgb = doppler.rgb;
+    const [sr, sg, sb] = this.primaryOrbit.starRgb;
     this.starMat.uniforms.uColor.value.setRGB(sr, sg, sb);
     this.coronaMat.uniforms.uColor.value.setRGB(sr, sg, sb);
     const normalSeconds=state.years/this.data.params.years_per_second;
@@ -687,9 +660,7 @@ export class SystemView3D {
       sat.ring.material.opacity = 0.42 * this.show3dFactor;
       sat.group.traverse((obj) => {
         if (!obj.isMesh || !obj.material) return;
-        if (obj === sat.plumeMesh) {
-          obj.material.opacity = (state.activeBurn ? 0.85 : 0.15) * this.show3dFactor;
-        } else if (obj === sat.sailMesh) {
+        if (obj === sat.sailMesh) {
           obj.material.opacity = 0.82 * this.show3dFactor;
         } else {
           obj.material.opacity = 0.95 * this.show3dFactor;
@@ -704,10 +675,6 @@ export class SystemView3D {
     this.renderer.render(this.scene, this.camera);
 
     const st = state;
-    const dopplerEl = document.getElementById('hud-doppler');
-    if (dopplerEl) {
-      dopplerEl.textContent = `Rel. speed (cam–star): ${formatDopplerSpeed(doppler)} · T★ ${Math.round(doppler.teffRest)} → ${Math.round(doppler.teffObs)} K`;
-    }
     const liveEl = document.getElementById('hud-live-alpha');
     if (liveEl) {
       if (st.omegaSatSi != null) {

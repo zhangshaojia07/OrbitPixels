@@ -3,7 +3,7 @@
  * in true solar-eclipse perspective on the GPU, with pan/zoom/hover/click.
  */
 
-import { clockAt, dopplerBlendAt, updateOrbitTextures, updateStarTexture } from './kinematics.js';
+import { clockAt, updateOrbitTextures } from './kinematics.js';
 import { VERT_SRC, FRAG_SRC } from './shaders.js';
 
 function compile(gl, type, src) {
@@ -76,11 +76,9 @@ export class ImageView {
     this.texMeta = this._makeRGBA32F(W, H, data.meta);
     this.textures = [this.texOrbit, this.texStar, this.texMeta];
     this.orbitBuffer=new Float32Array(data.orbit);
-    this.starBuffer=new Float32Array(data.star);
     this.metaBuffer=new Float32Array(data.meta);
     this.lastTime=null;
     this.lastOrbitKey=null;
-    this.lastStarKey=null;
     this.resetCamera();
   }
 
@@ -211,12 +209,6 @@ export class ImageView {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, buffer);
       }
       this.lastOrbitKey = orbitKey;
-    }
-    const starKey = dopplerBlendAt(this.data, t).key;
-    if (starKey !== this.lastStarKey && updateStarTexture(this.data, t, this.starBuffer)) {
-      gl.bindTexture(gl.TEXTURE_2D, this.texStar);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, this.starBuffer);
-      this.lastStarKey = starKey;
     }
     this.lastTime = t;
     gl.useProgram(this.prog);

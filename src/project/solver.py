@@ -2,20 +2,18 @@
 
 The original catalogue selector remains available in catalog_solver.
 It supplies persistent star/planet assignments, real periods and visual geometry.
-In propulsion modes ('thruster' | 'solar_sail'), real planetary orbital periods stay
-strictly fixed and observation satellites orbiting the same host stars create the
-required apparent eclipse phase shifts under NASA NEXT-C or NASA ACS3 constraints.
+In solar_sail mode, real planetary orbital periods stay strictly fixed and
+observation satellites orbiting the same host stars create the required
+apparent eclipse phase shifts under NASA ACS3 solar-sail constraints.
 """
 
 from __future__ import annotations
 
-import os
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from .catalog import load_catalog, map_image_to_planckian, planck_rgb_fast
+from .catalog import load_catalog
 from .catalog_solver import DAY_SEC, TWO_PI, to_luminance, solve as solve_catalog_pair
 from .evolution import Result as EvolutionResult, solve_evolution, solve_propulsion_evolution
 from .optics import eclipse_invert, eclipse_transmission, eclipse_camera
@@ -27,7 +25,7 @@ from .timing import match_fits
 class Result(EvolutionResult):
     def report(self):
         errors = []
-        is_prop = self.params.propulsion_mode in ("thruster", "solar_sail")
+        is_prop = self.params.propulsion_mode == "solar_sail"
         for j, target in enumerate(self.targets):
             e = self.epochs[2 * j]
             theta, _, omega = e.at(1)
@@ -37,8 +35,6 @@ class Result(EvolutionResult):
             errors.append(dict(image=j, mean=float(error.mean()), max=float(error.max())))
         if self.params.propulsion_mode == "solar_sail":
             model_name = "NASA ACS3 Solar Sail Observation Satellites"
-        elif self.params.propulsion_mode == "thruster":
-            model_name = "NASA NEXT-C Ion Thruster Observation Satellites"
         else:
             model_name = "Kepler TTV-constrained frequency extrapolation"
         out = dict(
@@ -87,33 +83,15 @@ def solve(images, params, catalog=None, legacy_catalog=None, progress_cb=None):
         require_propulsion=params.require_propulsion_data,
     )
     preferred = selected.omega / params.years_per_second  # rad/yr (real NASA planet angular speed)
-    star_teff_rest = cat.teff[selected.star_idx]
-    rest_rgb = planck_rgb_fast(star_teff_rest)
-
-    # Parallelise Planckian colour mapping across frames when multiple frames exist
-    if len(images) > 1 and images[0].shape[0] * images[0].shape[1] >= 4096:
-        n_workers = min(8, os.cpu_count() or 4, len(images))
-        with ThreadPoolExecutor(max_workers=n_workers) as pool:
-            mapped = list(
-                pool.map(
-                    lambda im: map_image_to_planckian(im, star_teff_rest, rest_rgb=rest_rgb),
-                    images,
-                )
-            )
-    else:
-        mapped = [map_image_to_planckian(im, star_teff_rest, rest_rgb=rest_rgb) for im in images]
-
-    image_star_rgb = [m[0] for m in mapped]
-    image_teff_obs = [m[1] for m in mapped]
-    targets = [m[2] for m in mapped]
+    targets = [to_luminance(im) for im in images]
 
     def inverse(alpha, radius):
-        return eclipse_invert(np.clip(alpha, 0.0, 1.0), radius, selected.rp_rs, params.eclipse_ratio, iters=32)
+        return eclipse_invert(np.clip(alpha, 0.0, 1.0), radius, selected.rp_rs, params.eclipse_ratio, iters=36)
 
     fit_index, direct, fraction = match_fits(cat, selected)
     flat_pl = cat.flat_planet_index(selected.star_idx, selected.planet_local)
 
-    if params.propulsion_mode in ("thruster", "solar_sail"):
+    if params.propulsion_mode == "solar_sail":
         # SI astronomical parameters from NASA catalogue (no invented values)
         mu_si = cat.st_mu_si[selected.star_idx]
         r_star_si = cat.st_rad_si[selected.star_idx]
@@ -152,11 +130,8 @@ def solve(images, params, catalog=None, legacy_catalog=None, progress_cb=None):
             setattr(result, k, v)
     for key in ('star_idx', 'planet_local', 'rp_rs', 'unique_stars'):
         setattr(result, key, getattr(selected, key))
-    result.star_teff_rest = star_teff_rest
-    result.star_rgb_rest = selected.star_rgb
-    result.image_star_rgb = image_star_rgb
-    result.image_teff_obs = image_teff_obs
-    result.star_rgb = selected.star_rgb
+    # Pure greyscale starlight — luminance is encoded solely through eclipse occlusion.
+    result.star_rgb = np.ones((*result.shape, 3), dtype=np.float64)
     result.orbit_dir = np.where(np.random.default_rng().integers(0, 2, size=result.shape) == 0, -1, 1).astype(np.int8)
     result.fit_index, result.direct_fit = fit_index, direct
     result.period_fraction = fraction
@@ -166,7 +141,7 @@ def solve(images, params, catalog=None, legacy_catalog=None, progress_cb=None):
     result.phi = np.zeros(result.shape)
     result.omega = result.initial_omega * params.years_per_second
     reference_a = cat.pl_a[flat_pl].reshape(result.shape)
-    if params.propulsion_mode in ("thruster", "solar_sail"):
+    if params.propulsion_mode == "solar_sail":
         # Planet physical semi-major axis remains FIXED; satellite radius is tracked separately.
         result.physical_radius = reference_a
         result.mass_reported = cat.st_mass_reported[selected.star_idx].astype(np.uint8)

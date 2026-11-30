@@ -6,8 +6,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .paths import data_dir
-
 SOURCE = 'https://arxiv.org/pdf/1606.01744#page=35'
 
 
@@ -27,7 +25,7 @@ def name_key(name):
 
 @lru_cache(maxsize=1)
 def load_fits():
-    with (data_dir() / 'kepler_ttv.csv').open() as stream:
+    with Path(__file__).with_name('data').joinpath('kepler_ttv.csv').open() as stream:
         rows = list(csv.DictReader(stream))
     for row in rows:
         for key in ('orbit_days','modulation_days','amplitude_min','sigma_days','sigma_min','scatter_min'):
