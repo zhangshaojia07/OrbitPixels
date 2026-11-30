@@ -6,6 +6,12 @@ Real planetary orbits stay strictly fixed. Between frames, each pixel's observat
 
 > The original hackathon submission snapshot is preserved on the `camhack` branch.
 
+## Demo Video
+
+[![Orbit Pixels Demo Video](https://img.youtube.com/vi/zU4zkyNeT_Y/maxresdefault.jpg)](https://youtu.be/zU4zkyNeT_Y)
+
+▶ **[Watch the demo on YouTube](https://youtu.be/zU4zkyNeT_Y)**
+
 ## Quick Start
 
 Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and `ffmpeg` on `PATH`.
@@ -23,9 +29,9 @@ All runtime assets — the NASA Exoplanet Archive snapshot (`exoplanets.json`), 
 
 ## Using the App
 
-- **Upload Video:** Click **Upload Video** to encode any local video (`.mp4`, `.mov`, `.webm`, `.mkv`, `.avi`, `.m4v`, `.gif`) into eclipsing exoplanet pixels, or play the bundled `output.mp4` by default.
-- **Fullscreen:** Click **⛶ Fullscreen** (or press `F`) to view the live pixel animation full-screen.
-- **Controls:** Adjust **Resolution** (`16`–`256`, default `32`), **Time-lapse**, **Playback FPS** (`30` / `60`), and optional **Solar sail & timing** parameters in the sidebar.
+- **Upload Video:** Click **Upload Video** to encode any local video (`.mp4`, `.mov`, `.webm`, `.mkv`, `.avi`, `.m4v`, `.gif` — including non-1:1 aspect ratios) into eclipsing exoplanet pixels, or play the bundled `output.mp4` by default. Video audio automatically fades in over 2 seconds once playback reaches full FPS.
+- **Fullscreen & Live Overlays:** Click **⛶ Fullscreen** (or press `F`) to view the live pixel animation full-screen alongside the top **Star Year** timeline bar and bottom-right **Raw Video** monitor.
+- **Controls:** Choose a **Quality** preset (**Lowest** → **High-Res**, spanning `8`–`128` max grid side while preserving video aspect ratio, default **Medium** / `32`), **Time-lapse**, **Playback FPS** (`30` / `60`), and optional **Solar sail & timing** parameters in the sidebar.
 - **2D ↔ 3D Star Inspection:** Hover any pixel to inspect its host star and solar-sail angular velocity curve. Click any pixel to zoom into its 3D star system, drag or click **Tilt 3D** to orbit, and press **Esc** to return.
 
 ## Physical Model & Data
