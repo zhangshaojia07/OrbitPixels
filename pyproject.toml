@@ -30,3 +30,7 @@ dev = [
 
 [project.optional-dependencies]
 browser-test = ["playwright>=1.50"]
+bundle = [
+    "pyinstaller>=6.10",
+    "imageio-ffmpeg>=0.5.1",
+]

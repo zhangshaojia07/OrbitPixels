@@ -18,7 +18,9 @@ from pathlib import Path
 
 import numpy as np
 
-DATA_PATH = Path(__file__).parent / "data" / "exoplanets.json"
+from .paths import data_dir
+
+DATA_PATH = data_dir() / "exoplanets.json"
 
 R_SUN_KM = 695_700.0
 R_EARTH_KM = 6_371.0

@@ -23,6 +23,7 @@ from .cache import (
 from .catalog import fetch_catalog, load_catalog
 from .images import is_video_filename, load_images, load_video_frames
 from .optics import eclipse_transmission
+from .paths import find_ffmpeg
 from .render_ref import render_cells
 from .scene import Params, VALID_PROPULSION_MODES, linear_to_srgb
 from .server import (
@@ -85,7 +86,7 @@ def _params(args) -> Params:
 
 
 def _export_mp4(res, out_path: Path, fps: int = 30, px_per_cell: int = 2, duration: float | None = None):
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_ffmpeg()
     if not ffmpeg:
         raise RuntimeError("ffmpeg is required for --mp4 export")
     dur = res.duration if duration is None else duration
@@ -125,6 +126,18 @@ def _cmd_fetch(_args):
 
 
 def _cmd_serve(args):
+    if args.open:
+        from .launcher import launch
+
+        launch(
+            host=args.host,
+            port=args.port,
+            res=args.res,
+            timelapse=args.timelapse,
+            propulsion=args.propulsion,
+            open_browser=True,
+        )
+        return
     params = _params(args)
     app = create_app(params, default_res=args.res)
     uvicorn.run(
@@ -284,6 +297,7 @@ def main(argv=None):
     _add_physics_args(p_serve)
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8001)
+    p_serve.add_argument("--open", action="store_true", help="Open the app in the default web browser once ready.")
     p_serve.set_defaults(func=_cmd_serve)
 
     p_solve = sub.add_parser("solve", help="Solve an ordered PNG sequence or local video and optionally cache/export.")
@@ -300,7 +314,7 @@ def main(argv=None):
     p_solve.add_argument("--px", type=int, default=4, help="Pixels per cell in GIF/MP4.")
     p_solve.set_defaults(func=_cmd_solve)
 
-    p_pre = sub.add_parser("prebuild", help="Pre-solve and cache all bundled demos for instant presentation playback.")
+    p_pre = sub.add_parser("prebuild", help="Pre-solve and cache all bundled demos for instant playback.")
     p_pre.add_argument("--res", dest="res_list", default="128,512", help="Comma-separated resolutions (default: 128,512).")
     p_pre.add_argument("--modes", default="thruster,solar_sail", help="Comma-separated propulsion modes (default: thruster,solar_sail).")
     p_pre.add_argument("--timelapse", type=float, default=80.0)

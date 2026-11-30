@@ -1,6 +1,6 @@
 """Persistent binary cache (.orbitbin) and project-local Demo Library store (`demos/`).
 
-Stores all demo source assets, judge Simulator captures, and pre-solved orbital
+Stores all demo source assets, Simulator captures, and pre-solved orbital
 sequences inside the project directory under `demos/`:
   demos/
     index.json             # Registry of cached demos (metadata + bundle lookup)
@@ -22,6 +22,7 @@ import numpy as np
 
 from .catalog import Catalog
 from .optics import visual_orbit
+from .paths import runtime_root
 from .scene import Params, linear_to_srgb
 from .solver import DAY_SEC, TWO_PI, Result
 from .timing import SOURCE, load_fits
@@ -29,7 +30,7 @@ from .timing import SOURCE, load_fits
 MAGIC = b"ORBITBN1"
 CACHE_FORMAT_VERSION = 5
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = runtime_root()
 DEMOS_DIR = PROJECT_ROOT / "demos"
 INPUTS_DIR = DEMOS_DIR / "inputs"
 CACHE_DIR = DEMOS_DIR / "cache"

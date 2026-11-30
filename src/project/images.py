@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, UnidentifiedImageError
+from .paths import find_ffmpeg
 from .scene import srgb_to_linear
 
 VIDEO_SUFFIXES = {'.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v', '.gif'}
@@ -25,7 +26,7 @@ def load_video_frames(source, max_res=128, fps=30.0, max_frames=None, suffix='.m
         raise ValueError('Video FPS must be between 1 and 120')
     if max_frames is not None and max_frames < 1:
         raise ValueError('Max video frames must be positive')
-    ffmpeg = shutil.which('ffmpeg')
+    ffmpeg = find_ffmpeg()
     if not ffmpeg:
         raise ValueError('ffmpeg is required to decode local video files')
 

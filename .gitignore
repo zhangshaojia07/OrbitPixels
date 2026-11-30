@@ -9,11 +9,9 @@ wheels/
 # Virtual environments
 .venv
 
-# Tests / OS / generated media
+# Tests / OS / generated media & runtime caches
 .pytest_cache/
 .DS_Store
 *.gif
-demos/cache/*.orbitbin
-demos/cache/*.tmp
-demos/renders/*.mp4
-demos/renders/*.webm
+captures/
+demos/

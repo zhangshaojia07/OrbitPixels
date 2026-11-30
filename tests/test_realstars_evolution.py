@@ -46,8 +46,8 @@ def test_port_preserves_catalog_assignments_and_epoch_continuity():
     assert clock_at(result,hold['start']+.1)[3]==clock_at(result,hold['end']-.1)[3]
 
 
-def test_port_api_retains_catalog_and_all_siblings():
-    client=TestClient(create_app(Params(),default_res=3))
+def test_port_api_retains_catalog_and_all_siblings(tmp_path):
+    client=TestClient(create_app(Params(),default_res=3,demos_dir=tmp_path/'demos',captures_dir=tmp_path/'captures'))
     info=client.get('/api/config').json()
     assert info['catalog']['star_count']>9000
     data=client.post('/api/solve-demo',data={'res':3,'count':3}).json()
@@ -176,7 +176,7 @@ def test_accelerating_timeline_and_local_video_endpoint(tmp_path):
              '-pix_fmt', 'yuv420p', str(vid)],
             check=True,
         )
-        client = TestClient(create_app(Params(), default_res=4))
+        client = TestClient(create_app(Params(), default_res=4, demos_dir=tmp_path / 'demos', captures_dir=tmp_path / 'captures'))
         with vid.open('rb') as f:
             resp = client.post(
                 '/api/solve-video',

@@ -27,13 +27,14 @@ from .cache import (
 from .catalog import Catalog, load_catalog
 from .images import load_images, load_pair, load_video_frames
 from .optics import visual_orbit
+from .paths import data_dir, runtime_root, static_dir
 from .scene import Params, linear_to_srgb, srgb_to_linear
 from .solver import DAY_SEC, TWO_PI, Result, solve
 from .timing import SOURCE, load_fits
 
-STATIC_DIR = Path(__file__).parent / "static"
-DATA_DIR = Path(__file__).parent / "data"
-CAPTURES_DIR = Path.cwd() / "captures"
+STATIC_DIR = static_dir()
+DATA_DIR = data_dir()
+CAPTURES_DIR = runtime_root() / "captures"
 DEFAULT_IMG1 = DATA_DIR / "img1.png"
 DEFAULT_IMG2 = DATA_DIR / "img2.png"
 DEFAULT_VIDEO = DATA_DIR / "output.mp4"
@@ -185,9 +186,15 @@ def _override_params(default_params: Params, **overrides) -> Params:
     return replace(default_params, **clean)
 
 
-def create_app(default_params: Params, default_res: int = 128, demos_dir: Path = DEMOS_DIR) -> FastAPI:
+def create_app(
+    default_params: Params,
+    default_res: int = 128,
+    demos_dir: Path = DEMOS_DIR,
+    captures_dir: Path | None = None,
+) -> FastAPI:
     app = FastAPI(title="Orbit Pixels — Real Stars & Exoplanets")
     cat = load_catalog()
+    cap_dir = captures_dir if captures_dir is not None else CAPTURES_DIR
 
     @app.get("/api/config")
     def get_config():
@@ -410,9 +417,9 @@ def create_app(default_params: Params, default_res: int = 128, demos_dir: Path =
                 blob = await video.read()
                 orig = Path(video.filename or "video.mp4")
                 suffix = orig.suffix or ".mp4"
-                CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
+                cap_dir.mkdir(parents=True, exist_ok=True)
                 stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                out_file = CAPTURES_DIR / f"{orig.stem}_{stamp}{suffix}"
+                out_file = cap_dir / f"{orig.stem}_{stamp}{suffix}"
                 out_file.write_bytes(blob)
                 saved_path = str(out_file)
                 demo_input = save_input_file(blob, orig.name, demos_dir)
